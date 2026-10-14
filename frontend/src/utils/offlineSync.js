@@ -30,7 +30,16 @@ async function putProducts(products) {
   const db = await openDB();
   const tx = db.transaction(STORE_PRODUCTS, "readwrite");
   const store = tx.objectStore(STORE_PRODUCTS);
-  products.forEach((p) => store.put(p));
+  store.clear();
+  (products || []).forEach((p) => store.put(p));
+  return tx.complete || new Promise((res) => (tx.oncomplete = res));
+}
+
+async function clearCatalogStorage() {
+  const db = await openDB();
+  const tx = db.transaction([STORE_PRODUCTS, STORE_IMAGES], "readwrite");
+  tx.objectStore(STORE_PRODUCTS).clear();
+  tx.objectStore(STORE_IMAGES).clear();
   return tx.complete || new Promise((res) => (tx.oncomplete = res));
 }
 
@@ -191,7 +200,7 @@ async function updateQueuedBill(id, updatedPayload) {
 }
 
 export {
-  putProducts, getAllProducts,
+  putProducts, getAllProducts, clearCatalogStorage,
   enqueue, getQueue, deleteQueueItem,
   putInvoice, getAllInvoices, deleteInvoice,
   putProductImage, getProductImage, getAllProductImages, deleteProductImage,

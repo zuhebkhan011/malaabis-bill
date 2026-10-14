@@ -1,11 +1,14 @@
 import React, { useState } from "react";
+import { checkForAppUpdate, CURRENT_APP_VERSION } from "../services/appUpdateService";
 
-export default function Settings({ onSystemReset }) {
+export default function Settings({ onSystemReset, onTriggerUpdate }) {
   const [themeMode, setThemeMode] = useState("dark");
   const [syncInterval, setSyncInterval] = useState("15");
   const [showDevTools, setShowDevTools] = useState(false);
   const [devPassword, setDevPassword] = useState("");
   const [isUnlocked, setIsUnlocked] = useState(false);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const [updateStatusMsg, setUpdateStatusMsg] = useState("");
 
   const handleUnlockDevTools = (e) => {
     e.preventDefault();
@@ -19,6 +22,28 @@ export default function Settings({ onSystemReset }) {
 
   const handleSyncNow = () => {
     alert("🔄 Manual synchronization triggered. Local databases are fully synced with MongoDB server!");
+  };
+
+  const handleCheckUpdate = async () => {
+    setIsCheckingUpdate(true);
+    setUpdateStatusMsg("");
+    try {
+      const res = await checkForAppUpdate(true);
+      if (res.error) {
+        setUpdateStatusMsg(`⚠️ Update server unreachable: ${res.error}. Working normally.`);
+      } else if (res.updateAvailable) {
+        setUpdateStatusMsg(`✨ Version ${res.latestVersion} is available!`);
+        if (onTriggerUpdate) {
+          onTriggerUpdate(res);
+        }
+      } else {
+        setUpdateStatusMsg(`✅ Malaabis Studio is up to date (v${CURRENT_APP_VERSION})`);
+      }
+    } catch (err) {
+      setUpdateStatusMsg("⚠️ Could not check for updates. Please try again later.");
+    } finally {
+      setIsCheckingUpdate(false);
+    }
   };
 
   return (
@@ -106,16 +131,25 @@ export default function Settings({ onSystemReset }) {
           </div>
         </div>
 
-        {/* About App Card */}
+        {/* About App Card & Software Update */}
         <div className="bg-[#0e0e0e]/40 p-6 rounded-3xl border border-[#4d4635]/15 space-y-4">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-primary text-xl">info</span>
-            <h3 className="text-base font-bold text-on-surface">About System</h3>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <span className="material-symbols-outlined text-primary text-xl">info</span>
+              <h3 className="text-base font-bold text-on-surface">About System</h3>
+            </div>
+            <span className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
+              Verified
+            </span>
           </div>
           <div className="space-y-2.5 text-xs">
             <div className="flex justify-between border-b border-white/5 pb-2">
-              <span className="text-secondary font-medium">Application Version</span>
-              <span className="text-primary font-bold">v2.4.0-stable</span>
+              <span className="text-secondary font-medium">Installed Version</span>
+              <span className="text-primary font-bold">v{CURRENT_APP_VERSION}</span>
+            </div>
+            <div className="flex justify-between border-b border-white/5 pb-2">
+              <span className="text-secondary font-medium">System Architecture</span>
+              <span className="text-on-surface font-semibold">Malaabis Hybrid POS</span>
             </div>
             <div className="flex justify-between border-b border-white/5 pb-2">
               <span className="text-secondary font-medium">Privacy Status</span>
@@ -125,6 +159,23 @@ export default function Settings({ onSystemReset }) {
               <span className="text-secondary font-medium">Developer Information</span>
               <span className="text-on-surface font-semibold">Malaabis Dev Group</span>
             </div>
+          </div>
+
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={handleCheckUpdate}
+              disabled={isCheckingUpdate}
+              className="w-full py-2.5 rounded-xl border border-primary/40 bg-primary/10 text-primary text-xs font-bold uppercase tracking-wider hover:bg-primary/20 transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <span className={`material-symbols-outlined text-sm ${isCheckingUpdate ? "animate-spin" : ""}`}>
+                {isCheckingUpdate ? "progress_activity" : "sync"}
+              </span>
+              <span>{isCheckingUpdate ? "Checking Update Server..." : "Check for Updates"}</span>
+            </button>
+            {updateStatusMsg && (
+              <p className="text-[11px] text-center text-amber-400/90 mt-2">{updateStatusMsg}</p>
+            )}
           </div>
         </div>
       </div>

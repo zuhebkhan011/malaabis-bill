@@ -68,8 +68,13 @@ export default function Inventory({
   // Form State
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
+  const [mrp, setMrp] = useState("");
+  const [purchasePrice, setPurchasePrice] = useState("");
+  const [discount, setDiscount] = useState("");
+  const [size, setSize] = useState("Free Size");
   const [stock, setStock] = useState("");
   const [sku, setSku] = useState("");
+  const [barcode, setBarcode] = useState("");
   const [category, setCategory] = useState("UNSTITCHED");
   const [images, setImages] = useState([""]);
 
@@ -80,8 +85,14 @@ export default function Inventory({
     setEditingProduct(null);
     setName("");
     setPrice("");
+    setMrp("");
+    setPurchasePrice("");
+    setDiscount("");
+    setSize("Free Size");
     setStock("");
-    setSku("ML-" + Math.random().toString(36).substring(2, 7).toUpperCase());
+    const randomSuffix = Math.random().toString(36).substring(2, 7).toUpperCase();
+    setSku("ML-" + randomSuffix);
+    setBarcode("BC-" + Math.floor(100000000 + Math.random() * 900000000));
     setCategory("UNSTITCHED");
     setImages([""]);
     setIsModalOpen(true);
@@ -90,10 +101,15 @@ export default function Inventory({
   // Open Modal for Edit
   const handleOpenEdit = (product) => {
     setEditingProduct(product);
-    setName(product.name);
-    setPrice(product.price);
-    setStock(product.stock);
+    setName(product.name || "");
+    setPrice(product.price ?? "");
+    setMrp(product.mrp ?? product.price ?? "");
+    setPurchasePrice(product.purchasePrice ?? "");
+    setDiscount(product.discount ?? "");
+    setSize(product.size || "Free Size");
+    setStock(product.stock ?? "");
     setSku(product.sku || "");
+    setBarcode(product.barcode || "");
     setCategory(product.category || "UNSTITCHED");
     setImages(product.images && product.images.length ? [...product.images] : [""]);
     setIsModalOpen(true);
@@ -102,11 +118,20 @@ export default function Inventory({
   const handleSave = (e) => {
     e.preventDefault();
     const cleanImages = images.filter(Boolean);
+    const sellingPrice = Number(price) || 0;
+    const mrpPrice = editingProduct?.mrp ? Number(editingProduct.mrp) : sellingPrice;
+    const calculatedDiscount = editingProduct?.discount ? Number(editingProduct.discount) : 0;
+
     const productData = {
       name,
-      price: Number(price),
-      stock: Number(stock),
-      sku,
+      price: sellingPrice,
+      mrp: mrpPrice,
+      purchasePrice: Number(purchasePrice) || 0,
+      discount: calculatedDiscount,
+      size: size || "Free Size",
+      stock: Number(stock) || 0,
+      sku: sku.trim(),
+      barcode: barcode.trim(),
       category,
       images: cleanImages,
       imageUrl: cleanImages[0] || "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=400&q=80",
@@ -357,27 +382,73 @@ export default function Inventory({
                 })()}
 
                 {/* Product Info Section */}
-                <div className="p-6 flex-1 flex flex-col justify-between -mt-10 relative z-10">
+                <div className="p-5 flex-1 flex flex-col justify-between -mt-10 relative z-10">
                   <div>
-                    <span className="text-secondary text-[10px] font-semibold tracking-wider uppercase block">
-                      SKU: {product.sku || "ML-N/A"}
-                    </span>
-                    <h3 className="font-headline text-lg text-on-surface mt-1 leading-tight">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-secondary text-[10px] font-semibold tracking-wider uppercase">
+                        SKU: {product.sku || "ML-N/A"}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
+                        Size: {product.size || "Free Size"}
+                      </span>
+                    </div>
+
+                    <h3 className="font-headline text-base text-on-surface mt-1 leading-tight line-clamp-1">
                       {product.name}
                     </h3>
-                    <p className="text-primary font-medium text-sm mt-2">
-                      {formatINR(product.price)}
-                    </p>
+
+                    {/* Pricing Row */}
+                    <div className="flex items-baseline gap-2 mt-2 flex-wrap">
+                      <span className="text-primary font-headline font-bold text-base">
+                        {formatINR(product.price)}
+                      </span>
+                      {product.mrp > product.price && (
+                        <span className="text-secondary text-xs line-through">
+                          {formatINR(product.mrp)}
+                        </span>
+                      )}
+                      {product.discount > 0 && (
+                        <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
+                          {formatINR(product.discount)} OFF
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Meta specs: Barcode & Stock */}
+                    <div className="flex items-center justify-between text-xs text-secondary/80 mt-2.5 pt-2 border-t border-white/5">
+                      <span className="font-mono text-[11px]">
+                        BC: {product.barcode || "—"}
+                      </span>
+                      <span className={`font-semibold ${product.stock > 0 ? "text-emerald-400" : "text-error"}`}>
+                        {product.stock > 0 ? `${product.stock} in stock` : "Out of stock"}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="mt-5 pt-4 border-t border-[#4d4635]/10 flex flex-col gap-3">
+                  <div className="mt-4 pt-3 border-t border-[#4d4635]/15 flex items-center justify-between gap-2">
                     <button
                       onClick={() => handleOpenBarcodePreview(product)}
-                      className="text-secondary hover:text-primary transition-colors flex items-center gap-2 text-xs font-semibold uppercase tracking-wider cursor-pointer"
+                      className="text-secondary hover:text-primary transition-colors flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
                     >
-                      <span className="material-symbols-outlined text-[18px]">barcode</span>
-                      {barcodePreviewProduct?._id === product._id ? "HIDE BARCODE" : "GENERATE BARCODE"}
+                      <span className="material-symbols-outlined text-[16px]">barcode</span>
+                      {barcodePreviewProduct?._id === product._id ? "Hide" : "Barcode"}
                     </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => handleOpenEdit(product)}
+                        className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-secondary hover:text-white text-xs font-semibold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-xs">edit</span>
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(product._id)}
+                        className="w-7 h-7 rounded-lg bg-error/10 hover:bg-error/20 text-error flex items-center justify-center transition-all cursor-pointer"
+                        title="Delete product"
+                      >
+                        <span className="material-symbols-outlined text-xs">delete</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -434,7 +505,7 @@ export default function Inventory({
                 />
               </div>
 
-              {/* Category & Price Grid */}
+              {/* Category & Dress Size Grid */}
               <div className="grid grid-cols-2 gap-4">
                 <div className="relative group">
                   <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-outline">
@@ -453,21 +524,52 @@ export default function Inventory({
 
                 <div className="relative group">
                   <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-outline group-focus-within:text-primary transition-colors">
-                    PRICE (INR)
+                    DRESS SIZE
+                  </label>
+                  <select
+                    value={size}
+                    onChange={(e) => setSize(e.target.value)}
+                    className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-4 py-3 text-on-surface focus:outline-none focus:border-primary text-sm h-12 cursor-pointer font-bold"
+                  >
+                    {["XS", "S", "M", "L", "XL", "XXL", "3XL", "Free Size"].map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Pricing Grid: Cost & Selling Price */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="relative group">
+                  <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-outline group-focus-within:text-primary transition-colors">
+                    COST PRICE (₹)
+                  </label>
+                  <input
+                    type="number"
+                    value={purchasePrice}
+                    onChange={(e) => setPurchasePrice(e.target.value)}
+                    placeholder="1800"
+                    className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-3 py-3 text-on-surface focus:outline-none focus:border-primary text-sm h-12"
+                  />
+                </div>
+
+                <div className="relative group">
+                  <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-primary font-bold">
+                    SELLING PRICE (₹)*
                   </label>
                   <input
                     required
                     type="number"
                     value={price}
                     onChange={(e) => setPrice(e.target.value)}
-                    placeholder="18500"
-                    className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-4 py-3.5 text-on-surface focus:outline-none focus:border-primary text-sm h-12"
+                    placeholder="2999"
+                    className="w-full bg-[#1C1C1C] border border-primary/50 rounded-lg px-3 py-3 text-primary font-bold focus:outline-none focus:border-primary text-sm h-12"
                   />
                 </div>
               </div>
 
-              {/* SKU & Stock Grid */}
-              <div className="grid grid-cols-2 gap-4">
+              {/* SKU, Barcode & Stock Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="relative group">
                   <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-outline">
                     SKU CODE
@@ -482,8 +584,21 @@ export default function Inventory({
                 </div>
 
                 <div className="relative group">
+                  <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-outline">
+                    BARCODE
+                  </label>
+                  <input
+                    type="text"
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value.trim())}
+                    placeholder="123456789"
+                    className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-4 py-3.5 text-on-surface focus:outline-none focus:border-primary text-sm h-12"
+                  />
+                </div>
+
+                <div className="relative group">
                   <label className="absolute -top-2 left-3 bg-[#121212] px-1 text-[10px] font-semibold tracking-wider text-outline group-focus-within:text-primary transition-colors">
-                    INITIAL STOCK
+                    STOCK QTY
                   </label>
                   <input
                     required

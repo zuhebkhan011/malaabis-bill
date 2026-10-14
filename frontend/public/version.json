@@ -1,0 +1,13 @@
+{
+  "version": "1.2.0",
+  "minimumSupportedVersion": "1.0.0",
+  "updateRequired": false,
+  "releaseNotes": [
+    "Complete dress size tracking across inventory, cart, and invoices",
+    "Transparent item-level discount breakdown per dress",
+    "Crash fixes and stability hardening across all devices",
+    "High-speed barcode & QR code camera scanner resilience",
+    "Independent invoice uniqueness guarantee and auto-reset"
+  ],
+  "buildTime": "2026-10-14T08:30:00Z"
+}

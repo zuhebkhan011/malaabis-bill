@@ -33,6 +33,16 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
   const grandTotal = Number(invoice.total || 0);
   const invoiceDate = new Date(invoice.createdAt || Date.now());
 
+  const totalItemDiscount = Number(
+    invoice.totalItemDiscount !== undefined
+      ? invoice.totalItemDiscount
+      : items.reduce((sum, item) => sum + (Number(item.discountAmount) || 0), 0)
+  );
+  const grossMRP = items.reduce(
+    (sum, item) => sum + (Number(item.mrp || item.originalPrice || item.price || 0) * (Number(item.quantity) || 1)),
+    0
+  );
+
   // JSON string for QR Code scanning
   const qrValue = JSON.stringify({
     invoiceNo: invoice.invoiceNumber || "ML-N/A",
@@ -225,45 +235,54 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
 
       {/* ── PRODUCT TABLE ── */}
       <div style={{ marginBottom: "22px", position: "relative", zIndex: 1, overflowX: responsive ? "auto" : "visible", WebkitOverflowScrolling: "touch" }}>
-        <table style={{ width: "100%", minWidth: responsive ? "460px" : "100%", borderCollapse: "collapse", textAlign: "left" }}>
+        <table style={{ width: "100%", minWidth: responsive ? "480px" : "100%", borderCollapse: "collapse", textAlign: "left" }}>
           <thead>
             <tr style={{ background: "#111111", color: "#ffffff" }}>
-              <th style={{ padding: "10px 12px", fontSize: "12px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em" }}>PRODUCT</th>
-              <th style={{ padding: "10px 12px", fontSize: "12px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em" }}>SKU</th>
-              <th style={{ padding: "10px 12px", fontSize: "12px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "center" }}>QTY</th>
-              <th style={{ padding: "10px 12px", fontSize: "12px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>PRICE</th>
-              <th style={{ padding: "10px 12px", fontSize: "12px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>DISCOUNT</th>
-              <th style={{ padding: "10px 12px", fontSize: "12px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>TOTAL</th>
+              <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em" }}>PRODUCT</th>
+              <th style={{ padding: "10px 10px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "center" }}>SIZE</th>
+              <th style={{ padding: "10px 10px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "center" }}>QTY</th>
+              <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>MRP</th>
+              <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>DISCOUNT</th>
+              <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>FINAL</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item, index) => {
-              const effectivePrice = item.customPrice ?? item.price ?? 0;
-              const hasDiscount = item.originalPrice && item.customPrice && item.customPrice < item.originalPrice;
-              const discountValue = hasDiscount ? (item.originalPrice - item.customPrice) * item.quantity : 0;
+              const itemMrp = Number(item.mrp ?? item.originalPrice ?? item.price ?? 0);
+              const unitDiscount = Number(item.discountAmount ?? (itemMrp > (item.customPrice ?? item.price) ? itemMrp - (item.customPrice ?? item.price) : 0));
+              const finalUnitPrice = Math.max(0, itemMrp - unitDiscount);
+              const qty = item.quantity || 1;
+              const lineTotal = Number(item.lineTotal ?? (finalUnitPrice * qty));
               
               return (
                 <tr
-                  key={`${item.product || item.name}-${index}`}
+                  key={`${item.product || item.name}-${item.size || "default"}-${index}`}
                   style={{ borderBottom: "1px solid #eeeeee" }}
                 >
-                  <td style={{ padding: "11px 12px", fontWeight: "500", fontSize: "13px" }}>
-                    {item.name}
+                  <td style={{ padding: "11px 12px", fontWeight: "600", fontSize: "13px" }}>
+                    <div>{item.name}</div>
+                    {item.sku && (
+                      <div style={{ fontSize: "10px", color: "#666666", fontWeight: "normal" }}>
+                        SKU: {item.sku}
+                      </div>
+                    )}
                   </td>
-                  <td style={{ padding: "11px 12px", color: "#555555", fontSize: "13px" }}>
-                    {item.sku || "ML-N/A"}
+                  <td style={{ padding: "11px 10px", textAlign: "center", fontSize: "12px", fontWeight: "700", color: "#111111" }}>
+                    <span style={{ display: "inline-block", padding: "2px 7px", background: "#f4f4f4", borderRadius: "4px" }}>
+                      {item.size || "Free Size"}
+                    </span>
                   </td>
-                  <td style={{ padding: "11px 12px", textAlign: "center", fontSize: "13px" }}>
-                    {item.quantity}
+                  <td style={{ padding: "11px 10px", textAlign: "center", fontSize: "13px", fontWeight: "600" }}>
+                    {qty}
                   </td>
-                  <td style={{ padding: "11px 12px", textAlign: "right", fontSize: "13px" }}>
-                    {formatINR(item.originalPrice || item.price)}
+                  <td style={{ padding: "11px 12px", textAlign: "right", fontSize: "13px", color: unitDiscount > 0 ? "#888888" : "#111111", textDecoration: unitDiscount > 0 ? "line-through" : "none" }}>
+                    {formatINR(itemMrp)}
                   </td>
-                  <td style={{ padding: "11px 12px", textAlign: "right", color: discountValue > 0 ? "#10b981" : "#555555", fontSize: "13px" }}>
-                    {discountValue > 0 ? `-${formatINR(discountValue)}` : "—"}
+                  <td style={{ padding: "11px 12px", textAlign: "right", color: unitDiscount > 0 ? "#10b981" : "#888888", fontSize: "13px", fontWeight: unitDiscount > 0 ? "600" : "normal" }}>
+                    {unitDiscount > 0 ? `-${formatINR(unitDiscount * qty)}` : "—"}
                   </td>
-                  <td style={{ padding: "11px 12px", textAlign: "right", fontWeight: "700", fontSize: "13px" }}>
-                    {formatINR(effectivePrice * item.quantity)}
+                  <td style={{ padding: "11px 12px", textAlign: "right", fontWeight: "700", fontSize: "13px", color: "#111111" }}>
+                    {formatINR(lineTotal)}
                   </td>
                 </tr>
               );
@@ -334,13 +353,20 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
         {/* Right Side: Pricing subtotals */}
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", justifyContent: "flex-end" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "#222222" }}>
-            <span>Subtotal:</span>
-            <span style={{ fontWeight: "600" }}>{formatINR(subtotal)}</span>
+            <span>Subtotal (MRP):</span>
+            <span style={{ fontWeight: "600" }}>{formatINR(grossMRP > 0 ? grossMRP : subtotal)}</span>
           </div>
+
+          {totalItemDiscount > 0 && (
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "#10b981" }}>
+              <span>Item Discounts:</span>
+              <span style={{ fontWeight: "600" }}>-{formatINR(totalItemDiscount)}</span>
+            </div>
+          )}
 
           {discountAmount > 0 && (
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "#10b981" }}>
-              <span>Shop Discount:</span>
+              <span>Bill Discount:</span>
               <span style={{ fontWeight: "600" }}>-{formatINR(discountAmount)}</span>
             </div>
           )}

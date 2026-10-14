@@ -11,9 +11,12 @@ const PurchaseImportService = require("../services/PurchaseImportService");
 const Product = require("../models/Product");
 const Supplier = require("../models/Supplier");
 const PurchaseHistory = require("../models/PurchaseHistory");
+const Bill = require("../models/Bill");
 const AiLearningService = require("../services/aiLearningService");
 const PriceIntelligenceService = require("../services/priceIntelligenceService");
 const BiAnalyticsService = require("../services/biAnalyticsService");
+
+const escapeRegex = (str) => String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Calculates Sørensen-Dice coefficient similarity between two strings (value 0.0 to 1.0).
@@ -330,51 +333,68 @@ async function getSupplierProfile(req, res) {
 async function searchBI(req, res) {
   try {
     const { q } = req.query;
-    if (!q || !q.trim()) {
-      return res.status(200).json({ logs: [], suppliers: [], products: [] });
+    if (!q || !String(q).trim()) {
+      return res.status(200).json({ bills: [], logs: [], suppliers: [], products: [] });
     }
 
-    const cleanQuery = q.trim();
+    const cleanQuery = String(q).trim();
+    const safeRegex = new RegExp(escapeRegex(cleanQuery), "i");
 
-    // 1. Search completed invoices
+    // 1. Search customer sales invoices (customerName, customerMobile, invoiceNumber, items.name, items.sku)
+    const bills = await Bill.find({
+      $or: [
+        { customerName: safeRegex },
+        { customerMobile: safeRegex },
+        { invoiceNumber: safeRegex },
+        { "items.name": safeRegex },
+        { "items.sku": safeRegex },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .limit(20);
+
+    // 2. Search completed purchase invoices
     const logs = await PurchaseHistory.find({
       status: "completed",
       $or: [
-        { supplierName: { $regex: cleanQuery, $options: "i" } },
-        { invoiceNumber: { $regex: cleanQuery, $options: "i" } },
-        { "products.name": { $regex: cleanQuery, $options: "i" } }
-      ]
-    }).sort({ importTime: -1 }).limit(10);
+        { supplierName: safeRegex },
+        { invoiceNumber: safeRegex },
+        { "products.name": safeRegex },
+      ],
+    })
+      .sort({ importTime: -1 })
+      .limit(10);
 
-    // 2. Search suppliers
+    // 3. Search suppliers
     const suppliers = await Supplier.find({
       $or: [
-        { name: { $regex: cleanQuery, $options: "i" } },
-        { brand: { $regex: cleanQuery, $options: "i" } },
-        { categoriesSupplied: { $regex: cleanQuery, $options: "i" } }
-      ]
-    }).limit(5);
-
-    // 3. Search catalog products
-    const products = await Product.find({
-      status: "active",
-      $or: [
-        { name: { $regex: cleanQuery, $options: "i" } },
-        { sku: { $regex: cleanQuery, $options: "i" } },
-        { barcode: { $regex: cleanQuery, $options: "i" } },
-        { category: { $regex: cleanQuery, $options: "i" } }
-      ]
+        { name: safeRegex },
+        { brand: safeRegex },
+        { categoriesSupplied: safeRegex },
+      ],
     }).limit(10);
 
+    // 4. Search catalog products
+    const products = await Product.find({
+      $or: [
+        { name: safeRegex },
+        { sku: safeRegex },
+        { barcode: safeRegex },
+        { category: safeRegex },
+      ],
+    })
+      .sort({ createdAt: -1 })
+      .limit(20);
+
     return res.status(200).json({
+      bills,
       logs,
       suppliers,
-      products
+      products,
     });
-
   } catch (error) {
     console.error("[AI-Import] Global BI Search failed:", error);
-    return res.status(500).json({ error: "Failed to execute global search." });
+    return res.status(200).json({ bills: [], logs: [], suppliers: [], products: [] });
   }
 }
 

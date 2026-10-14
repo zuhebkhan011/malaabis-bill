@@ -73,94 +73,119 @@ export default function BarcodeScanner({ open, onClose, onDetected }) {
     setError("");
     setStatus("Starting camera...");
 
-    Quagga.init(
-      {
-        inputStream: {
-          type: "LiveStream",
-          target: targetElement,
-          constraints: {
-            facingMode: "environment",
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+    try {
+      Quagga.init(
+        {
+          inputStream: {
+            type: "LiveStream",
+            target: targetElement,
+            constraints: {
+              facingMode: "environment",
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            area: {
+              top: "14%",
+              right: "10%",
+              left: "10%",
+              bottom: "18%",
+            },
           },
-          area: {
-            top: "14%",
-            right: "10%",
-            left: "10%",
-            bottom: "18%",
+          locator: {
+            patchSize: "medium",
+            halfSample: true,
+          },
+          numOfWorkers: Math.max(
+            1,
+            Math.min(2, typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 1)
+          ),
+          frequency: 10,
+          locate: true,
+          decoder: {
+            readers: [
+              "code_128_reader",
+              "ean_reader",
+              "ean_8_reader",
+              "upc_reader",
+              "upc_e_reader",
+              "code_39_reader",
+            ],
           },
         },
-        locator: {
-          patchSize: "medium",
-          halfSample: true,
-        },
-        numOfWorkers: Math.max(
-          1,
-          Math.min(4, typeof navigator !== "undefined" && navigator.hardwareConcurrency ? navigator.hardwareConcurrency - 1 : 2)
-        ),
-        frequency: 10,
-        locate: true,
-        decoder: {
-          readers: [
-            "code_128_reader",
-            "ean_reader",
-            "ean_8_reader",
-            "upc_reader",
-            "upc_e_reader",
-            "code_39_reader",
-          ],
-        },
-      },
-      (initError) => {
-        if (!mounted) {
-          return;
-        }
+        (initError) => {
+          if (!mounted) {
+            try {
+              Quagga.stop();
+            } catch (_) {}
+            return;
+          }
 
-        if (initError) {
-          setError(initError.message || "Unable to start the scanner.");
-          setStatus("Manual entry only");
-          return;
-        }
+          if (initError) {
+            const errName = initError.name || "";
+            let msg = initError.message || "Unable to start the scanner.";
+            if (errName === "NotAllowedError" || msg.includes("Permission denied") || msg.includes("denied")) {
+              msg = "Camera permission was denied. Please allow camera access in browser settings or use manual code entry.";
+            } else if (errName === "NotFoundError" || msg.includes("NotFound")) {
+              msg = "No compatible camera was detected on this device.";
+            } else if (errName === "NotReadableError") {
+              msg = "Camera is currently locked or in use by another application.";
+            }
+            setError(msg);
+            setStatus("Manual entry available");
+            return;
+          }
 
-        Quagga.onDetected(handleDetected);
-        Quagga.start();
-        hasStarted = true;
-        setStatus("Scanner ready");
-
-        // Ensure iOS WKWebView plays video inline without forcing fullscreen
-        const videoEl = targetElement.querySelector("video");
-        if (videoEl) {
-          videoEl.setAttribute("playsinline", "true");
-          videoEl.setAttribute("webkit-playsinline", "true");
-          videoEl.play().catch(() => {});
-        }
-
-        // Native BarcodeDetector acceleration for QR Codes (e.g. Invoice QR) and 2D/1D codes
-        if (typeof window !== "undefined" && "BarcodeDetector" in window) {
           try {
-            const detector = new window.BarcodeDetector({
-              formats: ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "upc_a", "upc_e"],
-            });
+            Quagga.onDetected(handleDetected);
+            Quagga.start();
+            hasStarted = true;
+            setStatus("Scanner ready");
+          } catch (e) {
+            setError("Scanner could not start: " + (e.message || "Unknown error"));
+            setStatus("Manual entry available");
+            return;
+          }
 
-            barcodeDetectorInterval = setInterval(async () => {
-              if (!mounted) return;
-              const video = targetElement.querySelector("video");
-              if (video && video.readyState >= 2) {
-                try {
-                  const detectedCodes = await detector.detect(video);
-                  if (detectedCodes && detectedCodes.length > 0) {
-                    const rawVal = detectedCodes[0].rawValue;
-                    if (rawVal) {
-                      handleDetected({ codeResult: { code: rawVal } });
+          // Ensure iOS WKWebView plays video inline without forcing fullscreen
+          const videoEl = targetElement.querySelector("video");
+          if (videoEl) {
+            videoEl.setAttribute("playsinline", "true");
+            videoEl.setAttribute("webkit-playsinline", "true");
+            videoEl.play().catch(() => {});
+          }
+
+          // Native BarcodeDetector acceleration for QR Codes (e.g. Invoice QR) and 2D/1D codes
+          if (typeof window !== "undefined" && "BarcodeDetector" in window) {
+            try {
+              const detector = new window.BarcodeDetector({
+                formats: ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "upc_a", "upc_e"],
+              });
+
+              barcodeDetectorInterval = setInterval(async () => {
+                if (!mounted) return;
+                const video = targetElement.querySelector("video");
+                if (video && video.readyState >= 2) {
+                  try {
+                    const detectedCodes = await detector.detect(video);
+                    if (detectedCodes && detectedCodes.length > 0) {
+                      const rawVal = detectedCodes[0].rawValue;
+                      if (rawVal) {
+                        handleDetected({ codeResult: { code: rawVal } });
+                      }
                     }
-                  }
-                } catch (_) {}
-              }
-            }, 250);
-          } catch (_) {}
+                  } catch (_) {}
+                }
+              }, 250);
+            } catch (_) {}
+          }
         }
+      );
+    } catch (err) {
+      if (mounted) {
+        setError("Camera initialization error: " + (err.message || "Failed to initialize"));
+        setStatus("Manual entry available");
       }
-    );
+    }
 
     return () => {
       mounted = false;
@@ -171,15 +196,27 @@ export default function BarcodeScanner({ open, onClose, onDetected }) {
         try {
           Quagga.offDetected(handleDetected);
         } catch (_error) {
-          // Quagga2 exposes offDetected in recent builds, but stopping is still enough if unavailable.
+          // Ignore
         }
 
         try {
           Quagga.stop();
         } catch (_error) {
-          // Ignore stop errors during unmount.
+          // Ignore
         }
       }
+
+      // Explicitly stop any active media stream tracks on scanner element to release camera lock
+      try {
+        const video = targetElement.querySelector("video");
+        if (video && video.srcObject) {
+          const stream = video.srcObject;
+          if (stream.getTracks) {
+            stream.getTracks().forEach((track) => track.stop());
+          }
+          video.srcObject = null;
+        }
+      } catch (_) {}
     };
   }, [open, supportsCamera]);
 

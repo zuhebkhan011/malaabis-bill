@@ -222,7 +222,7 @@ export default function SavedInvoices({ invoices = [], onDelete, onBack, onEdit 
                 {/* Items preview */}
                 <div className="px-5 pb-3">
                   <div className="text-xs text-secondary line-clamp-2">
-                    {(invoice.items || []).map((it) => `${it.name} ×${it.quantity}`).join(", ")}
+                    {(invoice.items || []).map((it) => `${it.name}${it.size ? ` (${it.size})` : ""} ×${it.quantity}`).join(", ")}
                   </div>
                 </div>
 

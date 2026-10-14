@@ -37,6 +37,16 @@ function InvoiceDocument({ invoice }) {
   const total = Number(invoice.total || 0);
   const invoiceDate = new Date(invoice.createdAt || Date.now());
 
+  const totalItemDiscount = Number(
+    invoice.totalItemDiscount !== undefined
+      ? invoice.totalItemDiscount
+      : items.reduce((sum, item) => sum + (Number(item.discountAmount) || 0), 0)
+  );
+  const grossMRP = items.reduce(
+    (sum, item) => sum + (Number(item.mrp || item.originalPrice || item.price || 0) * (Number(item.quantity) || 1)),
+    0
+  );
+
   return (
     <div
       id="malaabis-invoice-print"
@@ -209,14 +219,14 @@ function InvoiceDocument({ invoice }) {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 80px 120px 120px",
+            gridTemplateColumns: "1.8fr 60px 45px 95px 95px 105px",
             padding: "10px 12px",
             background: "#111111",
             borderRadius: "8px",
             marginBottom: "8px",
           }}
         >
-          {["Item Description", "Qty", "Unit Price", "Total"].map((h) => (
+          {["Product", "Size", "Qty", "MRP", "Discount", "Total"].map((h) => (
             <div
               key={h}
               style={{
@@ -225,7 +235,7 @@ function InvoiceDocument({ invoice }) {
                 letterSpacing: "0.2em",
                 color: "#f2ca50",
                 fontWeight: "700",
-                textAlign: h === "Item Description" ? "left" : "right",
+                textAlign: h === "Product" ? "left" : (h === "Size" || h === "Qty") ? "center" : "right",
               }}
             >
               {h}
@@ -235,17 +245,23 @@ function InvoiceDocument({ invoice }) {
 
         {/* Item rows */}
         {items.map((item, idx) => {
-          const effectivePrice = item.customPrice ?? item.price ?? 0;
-          const lineTotal = effectivePrice * item.quantity;
-          const isOverridden =
-            item.customPrice !== undefined &&
-            item.customPrice !== item.originalPrice;
+          const qty = Number(item.quantity) || 1;
+          const itemMrp = Number(item.mrp || item.originalPrice || item.price || 0);
+          const effectivePrice = Number(item.customPrice ?? item.price ?? 0);
+          const unitDiscount = Number(
+            item.discountAmount !== undefined
+              ? (item.discountAmount / qty)
+              : Math.max(0, itemMrp - effectivePrice)
+          );
+          const lineTotal = Number(item.lineTotal !== undefined ? item.lineTotal : (effectivePrice * qty));
+          const hasDiscount = unitDiscount > 0;
+
           return (
             <div
               key={idx}
               style={{
                 display: "grid",
-                gridTemplateColumns: "1fr 80px 120px 120px",
+                gridTemplateColumns: "1.8fr 60px 45px 95px 95px 105px",
                 padding: "12px 12px",
                 borderBottom: "1px solid #f0f0f0",
                 alignItems: "center",
@@ -255,49 +271,57 @@ function InvoiceDocument({ invoice }) {
                 <div style={{ fontWeight: "600", fontSize: "13px" }}>
                   {item.name}
                 </div>
-                <div
-                  style={{
-                    fontSize: "10px",
-                    color: "#888",
-                    marginTop: "2px",
-                    textTransform: "uppercase",
-                    letterSpacing: "0.1em",
-                  }}
-                >
-                  SKU: {item.sku || "ML-N/A"}
-                </div>
-              </div>
-              <div
-                style={{ textAlign: "right", fontWeight: "500", color: "#555" }}
-              >
-                × {item.quantity}
-              </div>
-              <div style={{ textAlign: "right" }}>
-                {isOverridden && (
+                {item.sku && (
                   <div
                     style={{
                       fontSize: "10px",
-                      textDecoration: "line-through",
-                      color: "#aaa",
+                      color: "#888",
+                      marginTop: "2px",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.1em",
                     }}
                   >
-                    {formatINR(item.originalPrice)}
+                    SKU: {item.sku}
                   </div>
                 )}
-                <div
+              </div>
+              <div style={{ textAlign: "center" }}>
+                <span
                   style={{
-                    fontWeight: "600",
-                    color: isOverridden ? "#d97706" : "#111",
+                    display: "inline-block",
+                    padding: "2px 6px",
+                    background: "#f4f4f4",
+                    borderRadius: "4px",
+                    fontSize: "11px",
+                    fontWeight: "700",
+                    color: "#111",
                   }}
                 >
-                  {formatINR(effectivePrice)}
-                </div>
+                  {item.size || "Free Size"}
+                </span>
+              </div>
+              <div
+                style={{ textAlign: "center", fontWeight: "600", color: "#555" }}
+              >
+                {qty}
+              </div>
+              <div style={{ textAlign: "right", color: hasDiscount ? "#888" : "#111", textDecoration: hasDiscount ? "line-through" : "none" }}>
+                {formatINR(itemMrp)}
+              </div>
+              <div
+                style={{
+                  textAlign: "right",
+                  color: hasDiscount ? "#16a34a" : "#888",
+                  fontWeight: hasDiscount ? "600" : "normal",
+                }}
+              >
+                {hasDiscount ? `−${formatINR(unitDiscount * qty)}` : "—"}
               </div>
               <div
                 style={{
                   textAlign: "right",
                   fontWeight: "700",
-                  fontSize: "14px",
+                  fontSize: "13px",
                   color: "#111",
                 }}
               >
@@ -329,26 +353,43 @@ function InvoiceDocument({ invoice }) {
             style={{
               display: "flex",
               justifyContent: "space-between",
-              marginBottom: "10px",
+              marginBottom: "8px",
               fontSize: "13px",
               color: "#555",
             }}
           >
-            <span>Subtotal</span>
-            <span style={{ fontWeight: "600" }}>{formatINR(subtotal)}</span>
+            <span>Subtotal (MRP)</span>
+            <span style={{ fontWeight: "600" }}>{formatINR(grossMRP > 0 ? grossMRP : subtotal)}</span>
           </div>
+
+          {totalItemDiscount > 0 && (
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                marginBottom: "8px",
+                fontSize: "13px",
+                color: "#16a34a",
+              }}
+            >
+              <span>Item Discounts</span>
+              <span style={{ fontWeight: "600" }}>
+                − {formatINR(totalItemDiscount)}
+              </span>
+            </div>
+          )}
 
           {discountAmount > 0 && (
             <div
               style={{
                 display: "flex",
                 justifyContent: "space-between",
-                marginBottom: "10px",
+                marginBottom: "8px",
                 fontSize: "13px",
                 color: "#16a34a",
               }}
             >
-              <span>Discount</span>
+              <span>Bill Discount</span>
               <span style={{ fontWeight: "600" }}>
                 − {formatINR(discountAmount)}
               </span>

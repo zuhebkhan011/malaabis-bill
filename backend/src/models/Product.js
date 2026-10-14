@@ -29,8 +29,31 @@ const productSchema = new mongoose.Schema({
     supplier: {
         type: String,
     },
+    size: {
+        type: String,
+        default: "Free Size",
+        trim: true
+    },
+    mrp: {
+        type: Number,
+        default: 0
+    },
+    discount: {
+        type: Number,
+        default: 0
+    },
+    discountType: {
+        type: String,
+        enum: ["none", "flat", "fixed", "percent", "percentage"],
+        default: "none"
+    },
     purchasePrice: {
         type: Number,
+        default: 0
+    },
+    cost: {
+        type: Number,
+        default: 0
     },
     imageUrl: {
         type: String,

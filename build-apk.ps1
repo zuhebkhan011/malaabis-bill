@@ -12,6 +12,19 @@ $ANDROID = "$FRONTEND\android"
 $DIST = "$FRONTEND\dist"
 $ASSETS_PUBLIC = "$ANDROID\app\src\main\assets\public"
 
+# Configure Java & Android SDK paths automatically
+if (Test-Path "C:\Users\zuhaibkhan\jdk21\jdk-21.0.6+7") {
+    $env:JAVA_HOME = "C:\Users\zuhaibkhan\jdk21\jdk-21.0.6+7"
+} elseif (Test-Path "C:\Users\zuhaibkhan\jdk17\jdk-17.0.13+11") {
+    $env:JAVA_HOME = "C:\Users\zuhaibkhan\jdk17\jdk-17.0.13+11"
+}
+if (Test-Path "C:\Users\zuhaibkhan\android-sdk") {
+    $env:ANDROID_HOME = "C:\Users\zuhaibkhan\android-sdk"
+}
+if ($env:JAVA_HOME) {
+    $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+}
+
 # Step 1: Build React app
 Write-Host "`n[1/4] Building React app..." -ForegroundColor Yellow
 Set-Location $FRONTEND
@@ -59,16 +72,22 @@ if (Test-Path $appBuild) {
 }
 
 # Step 4: Build APK
-Write-Host "`n[4/4] Building Android APK..." -ForegroundColor Yellow
+Write-Host "`n[4/4] Building Android APK (Release)..." -ForegroundColor Yellow
 Set-Location $ANDROID
-.\gradlew.bat assembleDebug --no-daemon 2>&1
+.\gradlew.bat assembleRelease --no-daemon 2>&1
 
 if ($LASTEXITCODE -eq 0) {
-    $apkPath = "$ANDROID\app\build\outputs\apk\debug\app-debug.apk"
+    $apkPath = "$ANDROID\app\build\outputs\apk\release\app-release.apk"
+    if (-not (Test-Path $apkPath)) {
+        $apkPath = "$ANDROID\app\build\outputs\apk\debug\app-debug.apk"
+    }
     $apkSize = [math]::Round((Get-Item $apkPath).Length / 1MB, 2)
+    Copy-Item -Path $apkPath -Destination "$ROOT\Malaabis-Studio-Release.apk" -Force
+    Copy-Item -Path $apkPath -Destination "$ROOT\Malaabis-Studio.apk" -Force
     Write-Host "`n======================================" -ForegroundColor Green
     Write-Host "  BUILD SUCCESSFUL! ($apkSize MB)" -ForegroundColor Green
-    Write-Host "  APK: $apkPath" -ForegroundColor Green
+    Write-Host "  APK Output: $apkPath" -ForegroundColor Green
+    Write-Host "  Root Copy:  $ROOT\Malaabis-Studio-Release.apk" -ForegroundColor Green
     Write-Host "======================================" -ForegroundColor Green
 } else {
     Write-Host "`nBUILD FAILED!" -ForegroundColor Red

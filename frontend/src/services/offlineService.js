@@ -1,4 +1,4 @@
-import { putProducts, getAllProducts, enqueue, getQueue, deleteQueueItem, putInvoice, getAllInvoices, deleteInvoice, putProductImage, getProductImage, getAllProductImages, deleteProductImage, updateQueuedBill } from "../utils/offlineSync";
+import { putProducts, getAllProducts, clearCatalogStorage, enqueue, getQueue, deleteQueueItem, putInvoice, getAllInvoices, deleteInvoice, putProductImage, getProductImage, getAllProductImages, deleteProductImage, updateQueuedBill } from "../utils/offlineSync";
 import { API_BASE_URL } from "./productApi";
 
 const CHECK_ONLINE = () => typeof navigator !== "undefined" && navigator.onLine;
@@ -8,6 +8,14 @@ async function cacheProducts(products) {
     await putProducts(products || []);
   } catch (e) {
     console.warn("Failed to cache products", e);
+  }
+}
+
+async function clearCatalogCache() {
+  try {
+    await clearCatalogStorage();
+  } catch (e) {
+    console.warn("Failed to clear catalog cache", e);
   }
 }
 
@@ -153,4 +161,4 @@ async function syncOnce(onProgress) {
   return { ok: true };
 }
 
-export { cacheProducts, loadCachedProducts, queueBill, queueBillUpdate, queueBillDelete, queueProductCreate, queueProductUpdate, queueProductDelete, syncOnce, saveInvoiceLocally, loadSavedInvoices, removeSavedInvoice, putProductImage, getProductImage, getAllProductImages, deleteProductImage, updateQueuedBill, getQueue, deleteQueueItem };
+export { cacheProducts, clearCatalogCache, loadCachedProducts, queueBill, queueBillUpdate, queueBillDelete, queueProductCreate, queueProductUpdate, queueProductDelete, syncOnce, saveInvoiceLocally, loadSavedInvoices, removeSavedInvoice, putProductImage, getProductImage, getAllProductImages, deleteProductImage, updateQueuedBill, getQueue, deleteQueueItem };

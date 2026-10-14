@@ -51,6 +51,37 @@ app.use("/ai-import", aiImportRoutes);
 app.use("/ai-assistant", aiAssistantRoutes);
 app.use("/ai-assistant/os", aiOSRoutes);
 
+// Version endpoint alias & native APK download
+const { getAppUpdate } = require("./controllers/settingController");
+app.get("/version", getAppUpdate);
+
+app.get("/download/apk", (req, res) => {
+  const rootDir = path.resolve(__dirname, "../../");
+  const releaseApk = path.resolve(rootDir, "Malaabis-Studio-Release.apk");
+  const fallbackApk = path.resolve(rootDir, "Malaabis-Studio.apk");
+  const targetApk = fs.existsSync(releaseApk) ? releaseApk : (fs.existsSync(fallbackApk) ? fallbackApk : null);
+
+  if (targetApk) {
+    try {
+      const stat = fs.statSync(targetApk);
+      res.setHeader("Content-Disposition", 'attachment; filename="Malaabis-Studio.apk"');
+      res.setHeader("Content-Type", "application/vnd.android.package-archive");
+      res.setHeader("Content-Length", stat.size);
+      const stream = fs.createReadStream(targetApk);
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.redirect("https://github.com/zuhebkhan011/malaabis-bill/releases/latest");
+        }
+      });
+      return stream.pipe(res);
+    } catch {
+      return res.redirect("https://github.com/zuhebkhan011/malaabis-bill/releases/latest");
+    }
+  }
+
+  return res.redirect("https://github.com/zuhebkhan011/malaabis-bill/releases/latest");
+});
+
 app.get("/", (req, res) => {
   res.json({ message: "Billing Api Is Running with Live Sync Support" });
 });

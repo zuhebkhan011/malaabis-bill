@@ -41,20 +41,21 @@ export default function CountryPhoneInput({ value, onChange }) {
   const dropdownRef = useRef(null);
   const searchRef = useRef(null);
 
-  // Parse incoming value to set country + number
+  // Parse incoming value whenever it changes (e.g. resets from parent)
   useEffect(() => {
-    if (!value) return;
-    const matched = COUNTRIES.find((c) => value.startsWith(c.dial));
+    if (!value || typeof value !== "string" || !value.trim()) {
+      setPhoneNumber("");
+      return;
+    }
+    const clean = value.trim();
+    const matched = COUNTRIES.find((c) => clean.startsWith(c.dial));
     if (matched) {
       setSelectedCountry(matched);
-      setPhoneNumber(value.slice(matched.dial.length));
+      setPhoneNumber(clean.slice(matched.dial.length));
+    } else {
+      setPhoneNumber(clean);
     }
-  }, []); // only on mount
-
-  // Notify parent whenever dial code or number changes
-  useEffect(() => {
-    onChange?.(selectedCountry.dial + phoneNumber);
-  }, [selectedCountry, phoneNumber]);
+  }, [value]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -87,6 +88,13 @@ export default function CountryPhoneInput({ value, onChange }) {
     setSelectedCountry(country);
     setIsOpen(false);
     setSearch("");
+    onChange?.(phoneNumber ? country.dial + phoneNumber : "");
+  };
+
+  const handlePhoneInputChange = (e) => {
+    const rawNumber = e.target.value.replace(/[^\d\s\-]/g, "");
+    setPhoneNumber(rawNumber);
+    onChange?.(rawNumber ? selectedCountry.dial + rawNumber : "");
   };
 
   return (
@@ -121,9 +129,7 @@ export default function CountryPhoneInput({ value, onChange }) {
         className="flex-1 bg-[#1C1C1C] border border-[#4d4635]/35 rounded-r-lg px-3 py-2 text-on-surface focus:outline-none focus:border-primary text-sm h-11 w-full"
         placeholder="Mobile number"
         value={phoneNumber}
-        onChange={(e) =>
-          setPhoneNumber(e.target.value.replace(/[^\d\s\-]/g, ""))
-        }
+        onChange={handlePhoneInputChange}
         aria-label="Mobile number"
       />
 

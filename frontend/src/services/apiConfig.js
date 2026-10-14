@@ -18,7 +18,10 @@
 import { Capacitor } from "@capacitor/core";
 
 export function getApiBaseUrl() {
-  const prodUrl = import.meta.env.VITE_API_URL || "https://malaabis-bill.onrender.com";
+  const prodUrl =
+    (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
+    (typeof process !== "undefined" && process.env?.VITE_API_URL) ||
+    "https://malaabis-bill.onrender.com";
 
   // Android / iOS native WebView (Capacitor) → always use Render production
   if (Capacitor.isNativePlatform()) {

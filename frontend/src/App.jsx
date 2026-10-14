@@ -20,6 +20,8 @@ import * as offline from "./services/offlineService";
 import { io } from "socket.io-client";
 import { Capacitor } from "@capacitor/core";
 import { API_BASE_URL } from "./services/apiConfig";
+import AppUpdateModal from "./components/update/AppUpdateModal";
+import { checkForAppUpdate } from "./services/appUpdateService";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -39,6 +41,8 @@ function App() {
   const [activeEditBill, setActiveEditBill] = useState(null);
   const [operatingSystemTab, setOperatingSystemTab] = useState("dashboard");
   const [searchQuery, setSearchQuery] = useState("");
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
 
   const fetchProducts = async () => {
     try {
@@ -134,6 +138,47 @@ function App() {
     }
   }, [user]);
 
+  // Central Auto-Update check on launch & foreground resume
+  useEffect(() => {
+    let isMounted = true;
+
+    const performUpdateCheck = async (force = false) => {
+      try {
+        const info = await checkForAppUpdate(force);
+        if (isMounted && info && info.updateAvailable) {
+          setUpdateInfo(info);
+          setShowUpdateModal(true);
+        }
+      } catch (err) {
+        console.warn("[AppUpdate] Background check error:", err);
+      }
+    };
+
+    // Initial check on mount
+    performUpdateCheck(false);
+
+    // Foreground check on browser tab focus or window focus
+    const handleForegroundCheck = () => {
+      if (document.visibilityState === "visible") {
+        performUpdateCheck(false);
+      }
+    };
+    document.addEventListener("visibilitychange", handleForegroundCheck);
+    window.addEventListener("focus", handleForegroundCheck);
+
+    // Periodic check every 30 minutes (idle cashier stations)
+    const pollInterval = setInterval(() => {
+      performUpdateCheck(false);
+    }, 30 * 60 * 1000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(pollInterval);
+      document.removeEventListener("visibilitychange", handleForegroundCheck);
+      window.removeEventListener("focus", handleForegroundCheck);
+    };
+  }, []);
+
   // Real-time Live Sync Socket.IO integration
   useEffect(() => {
     if (!user) {
@@ -203,7 +248,12 @@ function App() {
     socket.on("invoice-created", async (newInvoice) => {
       if (newInvoice && newInvoice._id) {
         setRecentBills((cur) => {
-          if (cur.some((b) => b._id === newInvoice._id || b.clientId === newInvoice.clientId)) return cur;
+          const isDuplicate = cur.some(
+            (b) =>
+              (b._id && newInvoice._id && b._id === newInvoice._id) ||
+              (b.clientId && newInvoice.clientId && b.clientId === newInvoice.clientId)
+          );
+          if (isDuplicate) return cur;
           return [newInvoice, ...cur];
         });
 
@@ -212,11 +262,27 @@ function App() {
           await offline.saveInvoiceLocally(newInvoice);
           setSavedInvoices((prev) => [
             newInvoice,
-            ...prev.filter((inv) => inv._id !== newInvoice._id && inv.clientId !== newInvoice.clientId),
+            ...prev.filter(
+              (inv) =>
+                !(
+                  (inv._id && newInvoice._id && inv._id === newInvoice._id) ||
+                  (inv.clientId && newInvoice.clientId && inv.clientId === newInvoice.clientId)
+                )
+            ),
           ]);
         } catch (err) {
           console.warn("Socket event failed to cache invoice locally:", err);
         }
+      }
+    });
+
+    socket.on("catalog-cleared", async () => {
+      console.log("Catalog cleared broadcast received!");
+      setProducts([]);
+      try {
+        await offline.clearCatalogCache();
+      } catch (e) {
+        console.warn("Failed to clear offline products cache:", e);
       }
     });
 
@@ -255,6 +321,19 @@ function App() {
       // Refresh local analytics statistics
       fetchProducts();
       fetchBills();
+    });
+
+    socket.on("app-update-available", async () => {
+      console.log("[Socket] New app update notification received!");
+      try {
+        const info = await checkForAppUpdate(true);
+        if (info && info.updateAvailable) {
+          setUpdateInfo(info);
+          setShowUpdateModal(true);
+        }
+      } catch (err) {
+        console.warn("[AppUpdate] Socket check error:", err);
+      }
     });
 
     socket.on("database-reset", () => {
@@ -356,8 +435,26 @@ function App() {
 
   const handleBillSaved = async (billData) => {
     setActiveEditBill(null);
-    setRecentBills((cur) => [billData, ...cur.filter((b) => b._id !== billData._id && b.clientId !== billData.clientId)]);
-    setSavedInvoices((prev) => [billData, ...prev.filter((inv) => inv._id !== billData._id && inv.clientId !== billData.clientId)]);
+    setRecentBills((cur) => [
+      billData,
+      ...cur.filter(
+        (b) =>
+          !(
+            (b._id && billData._id && b._id === billData._id) ||
+            (b.clientId && billData.clientId && b.clientId === billData.clientId)
+          )
+      ),
+    ]);
+    setSavedInvoices((prev) => [
+      billData,
+      ...prev.filter(
+        (inv) =>
+          !(
+            (inv._id && billData._id && inv._id === billData._id) ||
+            (inv.clientId && billData.clientId && inv.clientId === billData.clientId)
+          )
+      ),
+    ]);
 
     // Instantly update catalog stock in memory so POS displays new counts immediately
     if (billData?.items?.length) {
@@ -488,6 +585,8 @@ function App() {
       socketStatus={socketStatus}
       setOperatingSystemTab={setOperatingSystemTab}
       setSearchQuery={setSearchQuery}
+      invoices={savedInvoices}
+      products={products}
     >
       <React.Suspense
         fallback={
@@ -562,9 +661,26 @@ function App() {
           />
         )}
         {currentView === "settings" && (
-          <Settings onSystemReset={handleSystemReset} />
+          <Settings
+            onSystemReset={handleSystemReset}
+            onTriggerUpdate={(info) => {
+              setUpdateInfo(info);
+              setShowUpdateModal(true);
+            }}
+          />
         )}
       </React.Suspense>
+      {showUpdateModal && updateInfo && (
+        <AppUpdateModal
+          updateInfo={updateInfo}
+          hasActiveBill={Boolean(activeEditBill)}
+          onClose={() => {
+            if (!updateInfo.isMandatory) {
+              setShowUpdateModal(false);
+            }
+          }}
+        />
+      )}
     </AppShell>
   );
 }

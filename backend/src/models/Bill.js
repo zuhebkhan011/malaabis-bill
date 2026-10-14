@@ -14,9 +14,29 @@ const billItemSchema = new mongoose.Schema(
     sku: {
       type: String,
     },
+    barcode: {
+      type: String,
+      default: "",
+    },
+    size: {
+      type: String,
+      default: "Free Size",
+    },
     quantity: {
       type: Number,
       required: true,
+    },
+    mrp: {
+      type: Number,
+      default: 0,
+    },
+    cost: {
+      type: Number,
+      default: 0,
+    },
+    originalPrice: {
+      type: Number,
+      default: 0,
     },
     price: {
       type: Number,
@@ -24,7 +44,7 @@ const billItemSchema = new mongoose.Schema(
     },
     discountType: {
       type: String,
-      enum: ["none", "flat", "percent"],
+      enum: ["none", "flat", "fixed", "percent", "percentage"],
       default: "none",
     },
     discountValue: {
@@ -32,6 +52,10 @@ const billItemSchema = new mongoose.Schema(
       default: 0,
     },
     discountAmount: {
+      type: Number,
+      default: 0,
+    },
+    discount: {
       type: Number,
       default: 0,
     },
@@ -85,11 +109,11 @@ const billSchema = new mongoose.Schema(
     },
     gstAmount: {
       type: Number,
-      required: true,
+      default: 0,
     },
     discountType: {
       type: String,
-      enum: ["none", "flat", "percent"],
+      enum: ["none", "flat", "fixed", "percent", "percentage"],
       default: "none",
     },
     discountValue: {
@@ -100,13 +124,17 @@ const billSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    totalItemDiscount: {
+      type: Number,
+      default: 0,
+    },
     total: {
       type: Number,
       required: true,
     },
     paymentMethod: {
       type: String,
-      enum: ["CASH", "UPI", "CARD"],
+      enum: ["CASH", "UPI", "CARD", "cash", "upi", "card"],
       required: true,
     },
     cashReceived: {

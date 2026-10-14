@@ -8,10 +8,16 @@ import PriceOverrideModal from "../components/billing/PriceOverrideModal";
 import CountryPhoneInput from "../components/billing/CountryPhoneInput";
 import { formatINR } from "../utils/currency";
 import ProductImage from "../components/ProductImage";
+import ScannedProductModal from "../components/barcode/ScannedProductModal";
+import ItemDiscountModal from "../components/billing/ItemDiscountModal";
+import { calculateBillPricing, calculateItemPricing } from "../utils/pricing";
+import { getProductByBarcode } from "../services/productApi";
 
 const PAYMENT_METHODS = ["CASH", "UPI", "CARD"];
 
 export default function NewBill({ products = [], invoices = [], onCheckout, editBill, onCancelEdit }) {
+  const safeProducts = Array.isArray(products) ? products : [];
+  const safeInvoices = Array.isArray(invoices) ? invoices : [];
   const [cart, setCart] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerName, setCustomerName] = useState("");
@@ -29,6 +35,15 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
   const [savedInvoice, setSavedInvoice] = useState(null);
   const [isInvoicePreviewOpen, setIsInvoicePreviewOpen] = useState(false);
   
+  // Barcode scanned product popup state
+  const [scannedProduct, setScannedProduct] = useState(null);
+  const [scannedBarcodeText, setScannedBarcodeText] = useState("");
+  const [isScannedProductOpen, setIsScannedProductOpen] = useState(false);
+
+  // Item discount modal state
+  const [discountModalItem, setDiscountModalItem] = useState(null);
+  const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
+
   // Price override
   const [priceOverrideItem, setPriceOverrideItem] = useState(null);
   const [isPriceOverrideOpen, setIsPriceOverrideOpen] = useState(false);
@@ -36,6 +51,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
   // Manual item states
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [manualName, setManualName] = useState("");
+  const [manualSize, setManualSize] = useState("Free Size");
   const [manualQty, setManualQty] = useState("1");
   const [manualPrice, setManualPrice] = useState("");
   const [manualDiscountType, setManualDiscountType] = useState("NONE");
@@ -53,38 +69,48 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
       setDiscountMode(editBill.discountType ? editBill.discountType.toUpperCase() : "NONE");
       setDiscountValue(editBill.discountValue ? String(editBill.discountValue) : "");
       
-      const loadedCart = (editBill.items || []).map((item) => ({
-        _id: item.product?._id || item.product || item._id,
-        name: item.name,
-        price: item.price,
-        customPrice: item.price,
-        quantity: item.quantity,
-        isManual: item.isManual || false,
-        notes: item.notes || "",
-        discountType: item.discountType || "none",
-        discountValue: item.discountValue || 0,
-        discountAmount: item.discountAmount || 0,
-        sku: item.sku || "",
-      }));
+      const loadedCart = (editBill.items || []).map((item) => {
+        const dressSize = item.size || "Free Size";
+        const prodId = item.product?._id || item.product || item._id;
+        return {
+          _id: prodId,
+          cartItemId: `${prodId}-${dressSize}`,
+          name: item.name,
+          size: dressSize,
+          mrp: item.mrp || item.originalPrice || item.price,
+          cost: item.cost || 0,
+          originalPrice: item.originalPrice || item.price,
+          price: item.price,
+          customPrice: item.customPrice ?? item.price,
+          quantity: item.quantity,
+          isManual: item.isManual || false,
+          notes: item.notes || "",
+          discountType: (item.discountType || "none").toUpperCase(),
+          discountValue: item.discountValue || 0,
+          discountAmount: item.discountAmount || 0,
+          sku: item.sku || "",
+          barcode: item.barcode || "",
+        };
+      });
       setCart(loadedCart);
     }
   }, [editBill]);
 
   const categories = useMemo(() => {
-    if (!products || !Array.isArray(products)) return ["ALL"];
-    const set = new Set(products.map((p) => p?.category).filter(Boolean));
+    if (!safeProducts || !Array.isArray(safeProducts)) return ["ALL"];
+    const set = new Set(safeProducts.map((p) => p?.category).filter(Boolean));
     return ["ALL", ...Array.from(set)];
-  }, [products]);
+  }, [safeProducts]);
 
   const searchResults = useMemo(() => {
-    if (!searchQuery || !products || !Array.isArray(products)) {
+    if (!searchQuery || !safeProducts || !Array.isArray(safeProducts)) {
       return [];
     }
     const query = String(searchQuery).trim().toLowerCase();
     if (!query) {
       return [];
     }
-    return products.filter((p) => {
+    return safeProducts.filter((p) => {
       if (!p) return false;
       const matchesCategory =
         selectedCategory === "ALL" || p.category === selectedCategory;
@@ -100,9 +126,9 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
 
       return matchesCategory && matchesSearch;
     });
-  }, [products, selectedCategory, searchQuery]);
+  }, [safeProducts, selectedCategory, searchQuery]);
 
-  const filteredProducts = searchResults;
+  const filteredProducts = Array.isArray(searchResults) ? searchResults : [];
 
   useEffect(() => {
     if (paymentMethod === "UPI") {
@@ -114,35 +140,61 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
     }
   }, [paymentMethod]);
 
-  const addToCart = (product) => {
-    if (product.stock <= 0) {
+  const addToCart = (product, selectedQty = 1, selectedSize = null) => {
+    if (!product) return;
+    const stock = Number(product.stock ?? 0);
+    if (stock <= 0) {
       alert("Product is out of stock!");
       return;
     }
-    const existing = cart.find((item) => item._id === product._id);
-    if (existing) {
-      if (existing.quantity >= product.stock) {
-        alert("Cannot add more. Insufficient stock!");
-        return;
-      }
-      setCart(
-        cart.map((item) =>
-          item._id === product._id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
-        )
+    const qtyToAdd = Number(selectedQty) > 0 ? Number(selectedQty) : 1;
+    const dressSize = selectedSize || product.size || "Free Size";
+    const prodId = product._id || `temp-${Date.now()}`;
+    const cartItemId = `${prodId}-${dressSize}`;
+
+    setCart((prevCart) => {
+      const currentCart = Array.isArray(prevCart) ? prevCart : [];
+      const existing = currentCart.find(
+        (item) => (item.cartItemId || `${item._id}-${item.size || "Free Size"}`) === cartItemId
       );
-    } else {
-      setCart([
-        ...cart,
-        {
-          ...product,
-          quantity: 1,
-          originalPrice: product.price,
-          customPrice: product.price,
-        },
-      ]);
-    }
+
+      if (existing) {
+        if (existing.quantity + qtyToAdd > stock) {
+          alert(`Cannot add more. Available stock is ${stock}!`);
+          return currentCart;
+        }
+        return currentCart.map((item) =>
+          (item.cartItemId || `${item._id}-${item.size || "Free Size"}`) === cartItemId
+            ? { ...item, quantity: item.quantity + qtyToAdd }
+            : item
+        );
+      }
+
+      const mrp = Number(product.mrp || product.price || 0);
+      const originalPrice = Number(product.price || mrp);
+      const discountType = String(product.discountType || "none").toUpperCase();
+      const discountVal = Number(product.discount || 0);
+
+      const newItem = {
+        ...product,
+        _id: prodId,
+        cartItemId,
+        size: dressSize,
+        mrp: mrp > 0 ? mrp : originalPrice,
+        cost: Number(product.purchasePrice || product.cost || 0),
+        originalPrice,
+        price: originalPrice,
+        customPrice: originalPrice,
+        quantity: qtyToAdd,
+        discountType: discountType === "FLAT" || discountType === "PERCENT" ? discountType : "NONE",
+        discountValue: discountVal > 0 ? discountVal : "",
+        sku: product.sku || "",
+        barcode: product.barcode || "",
+      };
+
+      return [...currentCart, newItem];
+    });
+
     setSearchQuery("");
   };
 
@@ -155,43 +207,58 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
     if (cleanCode.startsWith("{") && cleanCode.endsWith("}")) {
       try {
         const parsed = JSON.parse(cleanCode);
-        cleanCode = String(parsed.invoiceNo || parsed.invoiceNumber || parsed.id || parsed.sku || cleanCode).trim();
+        cleanCode = String(parsed.invoiceNo || parsed.invoiceNumber || parsed.id || parsed.sku || parsed.barcode || cleanCode).trim();
       } catch (_) {}
     }
 
     const normalizedBarcode = cleanCode.toUpperCase();
-    const strippedCode = normalizedBarcode.replace(/^#/, "");
+    const strippedCode = normalizedBarcode.replace(/^[#\s]+|[#\s]+$/g, "");
 
-    // 1. Check if scanned barcode matches a product SKU or barcode
-    const matchedProduct = products.find(
-      (product) =>
-        String(product.sku || "").trim().toUpperCase() === normalizedBarcode ||
-        String(product.barcode || "").trim().toUpperCase() === normalizedBarcode ||
-        String(product.sku || "").replace(/^#/, "").trim().toUpperCase() === strippedCode
+    // Safe comparison helper for exact and stripped matching
+    const isBarcodeMatch = (target) => {
+      if (!target) return false;
+      const str = String(target).trim().toUpperCase();
+      const stripped = str.replace(/^[#\s]+|[#\s]+$/g, "");
+      return str === normalizedBarcode || stripped === strippedCode || str === cleanCode.toUpperCase();
+    };
+
+    // 1. Check if scanned barcode matches a product in local state
+    let matchedProduct = (products || []).find(
+      (product) => isBarcodeMatch(product.barcode) || isBarcodeMatch(product.sku) || isBarcodeMatch(product._id)
     );
 
+    // 2. Fallback: Query backend API for product by barcode or SKU
+    if (!matchedProduct) {
+      try {
+        const remoteProd = await getProductByBarcode(strippedCode || cleanCode);
+        if (remoteProd && remoteProd._id) {
+          matchedProduct = remoteProd;
+        }
+      } catch (err) {
+        console.warn("Product lookup by barcode API failed:", err);
+      }
+    }
+
+    // If matched a product: Open ScannedProductModal showing ALL complete details
     if (matchedProduct) {
-      addToCart(matchedProduct);
-      setScanFeedback(`Added ${matchedProduct.name} to cart`);
+      setScannedProduct(matchedProduct);
+      setScannedBarcodeText(cleanCode);
+      setIsScannedProductOpen(true);
       setIsScannerOpen(false);
+      setScanFeedback(`Identified: ${matchedProduct.name} (${matchedProduct.size || "Free Size"})`);
       return;
     }
 
-    // 2. Check if scanned barcode matches a Bill / Invoice Number, Client ID, or Item SKU
-    const matchedInvoice = invoices?.find((inv) => {
+    // 3. Check if scanned barcode matches a Bill / Invoice Number, Client ID, or Item SKU
+    const matchedInvoice = (invoices || []).find((inv) => {
       const invNum = String(inv.invoiceNumber || "").replace(/^#/, "").trim().toUpperCase();
       const invId = String(inv._id || "").trim().toUpperCase();
       const invClientId = String(inv.clientId || "").trim().toUpperCase();
-      const hasItemSku = (inv.items || []).some((it) => {
-        const itemSku = String(it.sku || "").replace(/^#/, "").trim().toUpperCase();
-        return itemSku === strippedCode || itemSku === normalizedBarcode;
-      });
       return (
         invNum === strippedCode ||
         invNum === normalizedBarcode ||
         invId === strippedCode ||
-        invClientId === strippedCode ||
-        hasItemSku
+        invClientId === strippedCode
       );
     });
 
@@ -203,10 +270,10 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
       return;
     }
 
-    // 3. Fallback: Query backend API for Bill lookup by invoice number, item SKU, or _id
+    // 4. Fallback: Query backend API for Bill lookup
     try {
       const { getBillById } = await import("../services/billingApi");
-      const remoteBill = await getBillById(strippedCode);
+      const remoteBill = await getBillById(strippedCode || cleanCode);
       if (remoteBill && remoteBill._id) {
         setSavedInvoice(remoteBill);
         setIsInvoicePreviewOpen(true);
@@ -214,27 +281,45 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
         setScanFeedback(`Opened Invoice #${remoteBill.invoiceNumber}`);
         return;
       }
-    } catch (_) {
-      // Not found as a remote bill
-    }
+    } catch (_) {}
 
-    setScanFeedback(`No product or bill found for: ${rawBarcode}`);
+    // Product not found: Open modal in "Product not found" state without crashing
+    setScannedProduct(null);
+    setScannedBarcodeText(cleanCode);
+    setIsScannedProductOpen(true);
+    setIsScannerOpen(false);
+    setScanFeedback(`Product not found for barcode: ${cleanCode}`);
   };
 
-  const updateQuantity = (id, delta) => {
-    const item = cart.find((i) => i._id === id);
+  const updateQuantity = (cartItemIdOrId, delta) => {
+    const item = cart.find(
+      (i) => (i.cartItemId || i._id) === cartItemIdOrId || i._id === cartItemIdOrId
+    );
     if (!item) return;
+    const targetKey = item.cartItemId || item._id;
     const newQty = item.quantity + delta;
     if (newQty <= 0) {
-      setCart(cart.filter((i) => i._id !== id));
+      setCart(cart.filter((i) => (i.cartItemId || i._id) !== targetKey));
       return;
     }
-    const originalProduct = products.find((p) => p._id === id);
+    const originalProduct = products.find((p) => p._id === item._id);
     if (originalProduct && newQty > originalProduct.stock) {
       alert("Insufficient stock!");
       return;
     }
-    setCart(cart.map((i) => (i._id === id ? { ...i, quantity: newQty } : i)));
+    setCart(
+      cart.map((i) =>
+        (i.cartItemId || i._id) === targetKey ? { ...i, quantity: newQty } : i
+      )
+    );
+  };
+
+  const removeFromCart = (cartItemIdOrId) => {
+    setCart(
+      cart.filter(
+        (i) => (i.cartItemId || i._id) !== cartItemIdOrId && i._id !== cartItemIdOrId
+      )
+    );
   };
 
   // Open price override modal for a cart item
@@ -244,9 +329,10 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
   };
 
   const handlePriceOverrideSave = ({ customPrice, priceReason }) => {
+    const targetKey = priceOverrideItem.cartItemId || priceOverrideItem._id;
     setCart(
       cart.map((item) =>
-        item._id === priceOverrideItem._id
+        (item.cartItemId || item._id) === targetKey
           ? { ...item, customPrice, priceReason }
           : item
       )
@@ -255,63 +341,46 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
     setPriceOverrideItem(null);
   };
 
-  // Helper to calculate unit discount amount for an item
-  const getItemDiscountAmount = (item) => {
-    const effectivePrice = item.customPrice ?? item.price;
-    if (!item.discountType || item.discountType === "NONE" || item.discountType === "none") return 0;
-    const val = Number(item.discountValue) || 0;
-    if (item.discountType === "PERCENT" || item.discountType === "percent") {
-      return Math.round(effectivePrice * (val / 100));
-    }
-    if (item.discountType === "FLAT" || item.discountType === "flat") {
-      return Math.min(val, effectivePrice);
-    }
-    return 0;
+  // Open item discount & size modal
+  const openItemDiscount = (item) => {
+    setDiscountModalItem(item);
+    setIsDiscountModalOpen(true);
   };
 
-  // Item subtotal uses customPrice (may differ from original for this bill)
-  const itemSubtotal = useMemo(
-    () =>
-      cart.reduce(
-        (acc, item) => acc + (item.customPrice ?? item.price) * item.quantity,
-        0
-      ),
-    [cart]
-  );
+  // Unified bill-level calculation
+  const safeCart = Array.isArray(cart) ? cart : [];
 
-  // Sum of all per-product discounts
-  const itemDiscountTotal = useMemo(
-    () =>
-      cart.reduce(
-        (acc, item) => acc + getItemDiscountAmount(item) * item.quantity,
-        0
-      ),
-    [cart]
-  );
+  const billPricing = useMemo(() => {
+    return calculateBillPricing(safeCart, discountMode, discountValue, discountCode);
+  }, [safeCart, discountMode, discountValue, discountCode]);
 
-  // Bill-level subtotal is after item-level discounts
-  const subtotal = Math.max(0, itemSubtotal - itemDiscountTotal);
+  const pricedCartItems = useMemo(() => {
+    if (billPricing && Array.isArray(billPricing.items)) {
+      return billPricing.items;
+    }
+    if (billPricing && Array.isArray(billPricing.evaluatedItems)) {
+      return billPricing.evaluatedItems;
+    }
+    return safeCart;
+  }, [billPricing, safeCart]);
 
-  // No GST
-  const normalizedDiscountValue = Number(discountValue) || 0;
-  const promoDiscount =
-    discountCode.toUpperCase() === "MALAABIS10"
-      ? Math.round(subtotal * 0.1)
-      : 0;
-  const manualDiscount =
-    discountMode === "PERCENT"
-      ? Math.round(subtotal * (normalizedDiscountValue / 100))
-      : discountMode === "FLAT"
-      ? Math.min(normalizedDiscountValue, subtotal)
-      : 0;
-  const discountAmount = Math.min(subtotal, manualDiscount + promoDiscount);
-  const total = Math.max(0, subtotal - discountAmount);
+  const {
+    grossSubtotal = 0,
+    totalItemDiscount = 0,
+    subtotalAfterItemDiscount = 0,
+    billDiscountAmount = 0,
+    grandTotal = 0,
+  } = billPricing || {};
+
+  const subtotal = grossSubtotal;
+  const discountAmount = billDiscountAmount;
+  const total = grandTotal;
   const cashReceivedAmount = total;
   const cashChange = 0;
   const isPaymentReady = paymentMethod !== "UPI" || upiPaid;
 
   const handleCreateInvoice = async () => {
-    if (cart.length === 0) {
+    if (!safeCart || safeCart.length === 0) {
       alert("Your cart is empty!");
       return;
     }
@@ -326,24 +395,31 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
 
     try {
       const billPayload = {
+        clientId: editBill?.clientId || `client-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         customerName: customerName || "Walk-in Customer",
         customerMobile: customerMobile || "N/A",
-        items: cart.map((item) => ({
+        items: (pricedCartItems || []).map((item) => ({
           product: item.isManual ? undefined : item._id,
           name: item.name,
-          quantity: item.quantity,
-          price: item.customPrice ?? item.price,
-          originalPrice: item.originalPrice ?? item.price,
-          customPrice: item.customPrice ?? item.price,
+          size: item.size || "Free Size",
+          mrp: item.mrp || item.originalPrice || item.price,
+          cost: item.cost || item.purchasePrice || 0,
+          originalPrice: item.originalPrice || item.price,
+          price: item.effectivePrice,
+          customPrice: item.effectivePrice,
           priceReason: item.priceReason || "",
-          sku: item.sku,
+          sku: item.sku || "",
+          barcode: item.barcode || "",
+          quantity: item.quantity,
           discountType: (item.discountType || "none").toLowerCase(),
           discountValue: Number(item.discountValue) || 0,
-          discountAmount: getItemDiscountAmount(item),
+          discountAmount: item.lineDiscount,
+          lineTotal: item.lineTotal,
           isManual: !!item.isManual,
           notes: item.notes || ""
         })),
-        subtotal,
+        subtotal: grossSubtotal,
+        totalItemDiscount,
         gstRate: 0,
         gstAmount: 0,
         discountType:
@@ -357,9 +433,9 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
         discountValue:
           discountCode.toUpperCase() === "MALAABIS10"
             ? 10
-            : normalizedDiscountValue,
-        discountAmount,
-        total,
+            : Number(discountValue) || 0,
+        discountAmount: billDiscountAmount,
+        total: grandTotal,
         paymentMethod,
         cashReceived: paymentMethod === "CASH" ? cashReceivedAmount : 0,
         cashChange,
@@ -494,8 +570,20 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
       setDiscountMode("NONE");
       setDiscountValue("");
       setDiscountCode("");
+      setSearchQuery("");
+      setUpiPaid(false);
       setIsScannerOpen(false);
       setIsUpiModalOpen(false);
+      setPriceOverrideItem(null);
+      setIsPriceOverrideOpen(false);
+      setManualName("");
+      setManualQty("1");
+      setManualPrice("");
+      setManualDiscountType("NONE");
+      setManualDiscountValue("");
+      setManualNotes("");
+      setIsManualModalOpen(false);
+      setSubmitError("");
     } catch (error) {
       setSubmitError(error.message || "Failed to create invoice");
     } finally {
@@ -649,10 +737,10 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
             {/* Floating Search Results Dropdown */}
             {searchQuery && (
               <div className="absolute left-0 right-0 top-[52px] bg-[#121212] border border-[#4d4635]/30 rounded-xl shadow-2xl z-50 max-h-60 overflow-y-auto divide-y divide-[#4d4635]/15">
-                {searchResults.length === 0 ? (
+                {(!searchResults || searchResults.length === 0) ? (
                   <div className="p-4 text-center text-sm text-secondary">No products found</div>
                 ) : (
-                  searchResults.map((product) => (
+                  (searchResults || []).map((product) => (
                     <div
                       key={product._id}
                       onClick={() => addToCart(product)}
@@ -691,26 +779,28 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
             </div>
           ) : null}
 
-          {cart.length === 0 ? (
+          {(!pricedCartItems || pricedCartItems.length === 0) ? (
             <div className="flex flex-col items-center justify-center h-full text-secondary opacity-60 border border-dashed border-[#4d4635]/25 rounded-2xl p-8">
               <span className="material-symbols-outlined text-4xl mb-2">shopping_bag</span>
               <p className="text-sm font-medium">Your sales cart is empty</p>
               <p className="text-xs text-outline mt-1 text-center">
-                Search for items in the catalog to add them.
+                Search for items or scan barcode to add them.
               </p>
             </div>
           ) : (
-            cart.map((item) => {
+            (pricedCartItems || []).map((item) => {
+              const itemKey = item.cartItemId || `${item._id}-${item.size || "Free Size"}`;
               const isOverridden =
                 item.customPrice !== undefined &&
                 item.customPrice !== item.originalPrice;
-              const effectivePrice = item.customPrice ?? item.price;
+              const hasDiscount = item.unitDiscount > 0;
+
               return (
                 <div
-                  key={item._id}
-                  className="bg-[#121212] rounded-xl p-3.5 border border-[#4d4635]/10 hover:border-primary/10 transition-all duration-300 flex flex-col sm:flex-row gap-4 sm:items-center relative"
+                  key={itemKey}
+                  className="bg-[#121212] rounded-xl p-3.5 border border-[#4d4635]/15 hover:border-primary/20 transition-all duration-300 flex flex-col sm:flex-row gap-4 sm:items-center relative"
                 >
-                  {/* LEFT: Product image, name, SKU, price */}
+                  {/* LEFT: Product image, name, SKU, size, price */}
                   <div className="flex flex-1 gap-3.5 min-w-0">
                     <div className="w-16 h-16 sm:w-14 sm:h-14 rounded-lg bg-surface-variant overflow-hidden shrink-0 border border-[#4d4635]/10">
                       <ProductImage src={item.imageUrl} alt={item.name} productName={item.name} className="w-full h-full object-cover" />
@@ -725,25 +815,39 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                         <span className="px-1.5 py-0.5 rounded text-[8px] uppercase font-bold bg-black border border-[#4d4635]/20 text-secondary">
                           {item.category || "UNSTITCHED"}
                         </span>
-                        <span className="text-[9px] sm:text-[10px] font-medium tracking-wider text-outline uppercase">
-                          SKU: {item.sku}
+                        <span className="px-2 py-0.5 rounded text-[9px] uppercase font-extrabold bg-[#f2ca50]/15 border border-[#f2ca50]/30 text-[#f2ca50]">
+                          Size: {item.size || "Free Size"}
                         </span>
-                      </div>
-
-                      {/* Price display with override */}
-                      <div className="flex items-center gap-2 mt-1.5">
-                        {isOverridden && (
-                          <span className="text-[10px] sm:text-[11px] text-outline line-through">
-                            {formatINR(item.originalPrice)}
+                        {item.sku && (
+                          <span className="text-[9px] sm:text-[10px] font-medium tracking-wider text-outline uppercase">
+                            SKU: {item.sku}
                           </span>
                         )}
-                        <span
-                          className={`text-[11px] sm:text-xs font-bold ${
-                            isOverridden ? "text-[#f2ca50]" : "text-secondary"
-                          }`}
-                        >
-                          {formatINR(effectivePrice)}
-                        </span>
+                      </div>
+
+                      {/* Price breakdown: MRP, discount, effective price */}
+                      <div className="flex items-center gap-2 mt-1.5">
+                        {hasDiscount ? (
+                          <>
+                            <span className="text-[10px] sm:text-[11px] text-outline line-through">
+                              {formatINR(item.mrp)}
+                            </span>
+                            <span className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 px-1 py-0.5 rounded">
+                              −{formatINR(item.unitDiscount)}
+                            </span>
+                            <span className="text-[11px] sm:text-xs font-bold text-primary">
+                              {formatINR(item.effectivePrice)}
+                            </span>
+                          </>
+                        ) : (
+                          <span
+                            className={`text-[11px] sm:text-xs font-bold ${
+                              isOverridden ? "text-[#f2ca50]" : "text-secondary"
+                            }`}
+                          >
+                            {formatINR(item.effectivePrice)}
+                          </span>
+                        )}
                         {isOverridden && (
                           <span className="text-[8px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/20 font-bold">
                             Custom
@@ -751,20 +855,28 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                         )}
                       </div>
 
-                      {/* Product Discount Inline Controls */}
+                      {/* Item Discount & Size Controls */}
                       <div className="flex items-center gap-2 mt-2 pt-1.5 border-t border-[#4d4635]/10">
-                        <span className="text-[9px] uppercase tracking-wider text-outline font-semibold">Discount:</span>
+                        <button
+                          type="button"
+                          onClick={() => openItemDiscount(item)}
+                          className="px-2 py-0.5 rounded bg-surface border border-[#4d4635]/30 text-secondary hover:text-primary hover:border-primary/40 text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-xs">tune</span>
+                          Size & Discount
+                        </button>
+
                         <select
                           value={item.discountType || "NONE"}
                           onChange={(e) => {
                             const newType = e.target.value;
-                            setCart(cart.map(c => c._id === item._id ? { ...c, discountType: newType, discountValue: "" } : c));
+                            setCart(cart.map(c => (c.cartItemId || `${c._id}-${c.size || "Free Size"}`) === itemKey ? { ...c, discountType: newType, discountValue: "" } : c));
                           }}
                           className="bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-primary font-semibold"
                         >
-                          <option value="NONE">None</option>
-                          <option value="FLAT">Flat (₹)</option>
-                          <option value="PERCENT">Percent (%)</option>
+                          <option value="NONE">No Disc</option>
+                          <option value="FLAT">Flat ₹</option>
+                          <option value="PERCENT">% Off</option>
                         </select>
                         {(item.discountType && item.discountType !== "NONE") && (
                           <input
@@ -774,26 +886,17 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                             value={item.discountValue || ""}
                             onChange={(e) => {
                               const newVal = e.target.value;
-                              setCart(cart.map(c => c._id === item._id ? { ...c, discountValue: newVal } : c));
+                              setCart(cart.map(c => (c.cartItemId || `${c._id}-${c.size || "Free Size"}`) === itemKey ? { ...c, discountValue: newVal } : c));
                             }}
                             className="w-14 bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded px-1 py-0.5 text-[10px] focus:outline-none focus:border-primary text-center font-semibold"
                           />
                         )}
-                        {getItemDiscountAmount(item) > 0 && (
-                          <span className="text-[10px] text-primary font-bold">
-                            (-{formatINR(getItemDiscountAmount(item) * item.quantity)})
+                        {hasDiscount && (
+                          <span className="text-[10px] text-emerald-400 font-bold">
+                            (-{formatINR(item.lineDiscount)})
                           </span>
                         )}
                       </div>
-                      
-                      {getItemDiscountAmount(item) > 0 && (
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <span className="text-[9px] text-outline uppercase font-semibold">Final Unit:</span>
-                          <span className="text-[10px] font-bold text-primary">
-                            {formatINR(effectivePrice - getItemDiscountAmount(item))}
-                          </span>
-                        </div>
-                      )}
                     </div>
                   </div>
 
@@ -801,7 +904,6 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                   <div className="flex items-center justify-between sm:justify-end gap-3.5 shrink-0 self-stretch sm:self-auto border-t border-[#4d4635]/5 sm:border-t-0 pt-3 sm:pt-0 mt-1 sm:mt-0">
                     {/* Action buttons (Edit & Delete) */}
                     <div className="flex items-center gap-2">
-                      {/* Edit price button */}
                       <button
                         type="button"
                         onClick={() => openPriceOverride(item)}
@@ -812,10 +914,9 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                         <span className="material-symbols-outlined text-sm">edit</span>
                       </button>
 
-                      {/* Delete item button */}
                       <button
                         type="button"
-                        onClick={() => setCart(cart.filter((i) => i._id !== item._id))}
+                        onClick={() => removeFromCart(itemKey)}
                         className="w-9 h-9 rounded-full border border-red-500/20 text-red-400 bg-red-500/5 flex items-center justify-center hover:bg-red-500/10 hover:text-red-300 hover:border-red-500/40 transition-colors cursor-pointer shrink-0 active:scale-95"
                         aria-label="Remove item"
                         title="Remove from cart"
@@ -828,7 +929,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                     <div className="flex items-center bg-black/40 rounded-full border border-[#4d4635]/25 p-0.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => updateQuantity(item._id, -1)}
+                        onClick={() => updateQuantity(itemKey, -1)}
                         className="w-8 h-8 rounded-full text-secondary flex items-center justify-center hover:text-primary transition-colors cursor-pointer active:scale-90"
                       >
                         <span className="material-symbols-outlined text-xs">remove</span>
@@ -838,17 +939,17 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                       </span>
                       <button
                         type="button"
-                        onClick={() => updateQuantity(item._id, 1)}
+                        onClick={() => updateQuantity(itemKey, 1)}
                         className="w-8 h-8 rounded-full text-secondary flex items-center justify-center hover:text-primary transition-colors cursor-pointer active:scale-90"
                       >
                         <span className="material-symbols-outlined text-xs">add</span>
                       </button>
                     </div>
 
-                    {/* Total price for product (hidden on mobile, shown on tablet/desktop) */}
+                    {/* Total price for product */}
                     <div className="text-right w-20 shrink-0 hidden sm:block">
                       <p className="text-sm font-bold text-on-background">
-                        {formatINR((effectivePrice - getItemDiscountAmount(item)) * item.quantity)}
+                        {formatINR(item.lineTotal)}
                       </p>
                     </div>
                   </div>
@@ -856,7 +957,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                   {/* Mobile-only Top-Right Line Total Badge */}
                   <div className="absolute top-3.5 right-3.5 sm:hidden">
                     <p className="text-xs font-bold text-on-background bg-black/60 border border-[#4d4635]/15 rounded-md px-2 py-0.5">
-                      {formatINR((effectivePrice - getItemDiscountAmount(item)) * item.quantity)}
+                      {formatINR(item.lineTotal)}
                     </p>
                   </div>
                 </div>
@@ -880,13 +981,20 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
             <div className="space-y-4">
               <div className="flex justify-between items-center text-secondary text-sm">
                 <span>Subtotal</span>
-                <span className="text-on-background font-medium">{formatINR(subtotal)}</span>
+                <span className="text-on-background font-medium">{formatINR(grossSubtotal)}</span>
               </div>
 
-              {discountAmount > 0 && (
+              {totalItemDiscount > 0 && (
+                <div className="flex justify-between items-center text-emerald-400 text-sm font-medium">
+                  <span>Item Discounts</span>
+                  <span>− {formatINR(totalItemDiscount)}</span>
+                </div>
+              )}
+
+              {billDiscountAmount > 0 && (
                 <div className="flex justify-between items-center text-primary text-sm font-medium">
-                  <span>Discount</span>
-                  <span>− {formatINR(discountAmount)}</span>
+                  <span>Bill Discount</span>
+                  <span>− {formatINR(billDiscountAmount)}</span>
                 </div>
               )}
 
@@ -1108,8 +1216,12 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                   ...cart,
                   {
                     _id: tempId,
+                    cartItemId: `${tempId}-${manualSize || "Free Size"}`,
                     name: manualName.trim(),
+                    size: manualSize || "Free Size",
                     sku: `MS-MAN-${Date.now().toString(36).toUpperCase()}`,
+                    mrp: priceNum,
+                    cost: 0,
                     price: priceNum,
                     originalPrice: priceNum,
                     customPrice: priceNum,
@@ -1124,6 +1236,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
 
                 // Reset form & close
                 setManualName("");
+                setManualSize("Free Size");
                 setManualPrice("");
                 setManualQty("1");
                 setManualDiscountType("NONE");
@@ -1150,17 +1263,23 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
               <div className="grid grid-cols-2 gap-4">
                 <div className="relative group">
                   <label className="absolute -top-2 left-3 bg-[#101010] px-1 text-[9px] font-semibold tracking-wider text-outline uppercase group-focus-within:text-primary transition-colors z-10">
-                    Price (₹)
+                    Dress Size
                   </label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    placeholder="2500"
-                    value={manualPrice}
-                    onChange={(e) => setManualPrice(e.target.value)}
-                    className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-4 py-2.5 text-on-surface focus:outline-none focus:border-primary text-sm h-11"
-                  />
+                  <select
+                    value={manualSize}
+                    onChange={(e) => setManualSize(e.target.value)}
+                    className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-3 py-2.5 text-on-surface focus:outline-none focus:border-primary text-sm h-11 font-semibold"
+                  >
+                    <option value="Free Size">Free Size</option>
+                    <option value="XS">XS</option>
+                    <option value="S">S</option>
+                    <option value="M">M</option>
+                    <option value="L">L</option>
+                    <option value="XL">XL</option>
+                    <option value="XXL">XXL</option>
+                    <option value="3XL">3XL</option>
+                    <option value="Custom">Custom</option>
+                  </select>
                 </div>
                 <div className="relative group">
                   <label className="absolute -top-2 left-3 bg-[#101010] px-1 text-[9px] font-semibold tracking-wider text-outline uppercase group-focus-within:text-primary transition-colors z-10">
@@ -1176,6 +1295,21 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                     className="w-full bg-[#1C1C1C] border border-[#4d4635]/35 rounded-lg px-4 py-2.5 text-on-surface focus:outline-none focus:border-primary text-sm h-11"
                   />
                 </div>
+              </div>
+
+              <div className="relative group">
+                <label className="absolute -top-2 left-3 bg-[#101010] px-1 text-[9px] font-semibold tracking-wider text-primary uppercase group-focus-within:text-primary transition-colors z-10 font-bold">
+                  Selling Price (₹)*
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  placeholder="2500"
+                  value={manualPrice}
+                  onChange={(e) => setManualPrice(e.target.value)}
+                  className="w-full bg-[#1C1C1C] border border-primary/50 rounded-lg px-4 py-2.5 text-primary font-bold focus:outline-none focus:border-primary text-sm h-11"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -1242,6 +1376,56 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
           </div>
         </div>
       )}
+
+      {/* Scanned Product Full Details Modal */}
+      <ScannedProductModal
+        open={isScannedProductOpen}
+        isOpen={isScannedProductOpen}
+        notFound={!scannedProduct}
+        errorMessage={!scannedProduct ? `No catalog product matched barcode: "${scannedBarcodeText}"` : ""}
+        onClose={() => {
+          setIsScannedProductOpen(false);
+          setScannedProduct(null);
+        }}
+        product={scannedProduct}
+        scannedCode={scannedBarcodeText}
+        onAddToCart={(prod, qty, size) => {
+          const chosenProduct = prod || scannedProduct;
+          const chosenQty = typeof qty === "number" ? qty : (Number(prod?.quantity) || 1);
+          const chosenSize = size || prod?.size || chosenProduct?.size || "Free Size";
+          addToCart(chosenProduct, chosenQty, chosenSize);
+          setScanFeedback(`Added ${chosenProduct.name} (${chosenSize}) × ${chosenQty} to cart`);
+        }}
+      />
+
+      {/* Item-level Discount & Dress Size Modal */}
+      <ItemDiscountModal
+        open={isDiscountModalOpen}
+        isOpen={isDiscountModalOpen}
+        onClose={() => {
+          setIsDiscountModalOpen(false);
+          setDiscountModalItem(null);
+        }}
+        item={discountModalItem}
+        onSave={({ discountType, discountValue, size }) => {
+          const targetKey = discountModalItem.cartItemId || `${discountModalItem._id}-${discountModalItem.size || "Free Size"}`;
+          setCart(
+            cart.map((c) =>
+              (c.cartItemId || `${c._id}-${c.size || "Free Size"}`) === targetKey
+                ? {
+                    ...c,
+                    size: size || c.size,
+                    cartItemId: `${c._id}-${size || c.size || "Free Size"}`,
+                    discountType,
+                    discountValue,
+                  }
+                : c
+            )
+          );
+          setIsDiscountModalOpen(false);
+          setDiscountModalItem(null);
+        }}
+      />
     </div>
   );
 }

@@ -66,10 +66,50 @@ const getProducts = async (req, res) => {
   }
 };
 
+const getProductByBarcode = async (req, res) => {
+  try {
+    const rawCode = String(req.params.code || "").trim();
+    if (!rawCode) {
+      return res.status(400).json({ message: "Barcode or SKU is required" });
+    }
+    const cleanCode = rawCode.replace(/^#/, "").trim();
+    const regex = new RegExp(`^#?${cleanCode.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+
+    const product = await Product.findOne({
+      $or: [
+        { barcode: regex },
+        { sku: regex },
+      ]
+    }).lean();
+
+    if (!product) {
+      return res.status(404).json({ message: `Product not found for barcode/SKU: ${rawCode}` });
+    }
+
+    const costVal = Number(product.cost ?? product.purchasePrice ?? 0);
+    const purchaseVal = Number(product.purchasePrice ?? product.cost ?? 0);
+
+    res.json({
+      ...product,
+      cost: costVal,
+      purchasePrice: purchaseVal
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 const createProduct = async (req, res) => {
   try {
     const imagesData = req.body.images || [];
     const processedImages = [];
+
+    // Sync cost and purchasePrice if one is provided
+    if (req.body.cost !== undefined && req.body.purchasePrice === undefined) {
+      req.body.purchasePrice = Number(req.body.cost) || 0;
+    } else if (req.body.purchasePrice !== undefined && req.body.cost === undefined) {
+      req.body.cost = Number(req.body.purchasePrice) || 0;
+    }
 
     // Fallback: If images array is empty but imageUrl exists
     if (imagesData.length === 0 && req.body.imageUrl) {
@@ -111,6 +151,13 @@ const updateProduct = async (req, res) => {
 
     const imagesData = req.body.images || [];
     const processedImages = [];
+
+    // Sync cost and purchasePrice if one is provided
+    if (req.body.cost !== undefined && req.body.purchasePrice === undefined) {
+      req.body.purchasePrice = Number(req.body.cost) || 0;
+    } else if (req.body.purchasePrice !== undefined && req.body.cost === undefined) {
+      req.body.cost = Number(req.body.purchasePrice) || 0;
+    }
 
     // Identify deleted local images to clean up disk space
     const newPaths = new Set(imagesData.filter(i => i && !i.startsWith("data:")));
@@ -202,12 +249,52 @@ const systemResetDatabase = async (req, res) => {
   }
 };
 
+const clearCatalog = async (req, res) => {
+  try {
+    const products = await Product.find();
+    for (const prod of products) {
+      if (prod.images && Array.isArray(prod.images)) {
+        for (const img of prod.images) {
+          deleteLocalImage(img);
+        }
+      }
+      if (prod.imageUrl) {
+        deleteLocalImage(prod.imageUrl);
+      }
+    }
+
+    const deleteResult = await Product.deleteMany({});
+
+    try {
+      const ProductMappingLearning = require("../models/ProductMappingLearning");
+      await ProductMappingLearning.deleteMany({});
+    } catch (e) {
+      console.warn("ProductMappingLearning clear error:", e);
+    }
+
+    if (req.io) {
+      req.io.emit("catalog-cleared");
+      req.io.emit("reports-updated", { type: "product", action: "clear" });
+    }
+
+    res.json({
+      message: "Catalog cleared successfully",
+      deletedCount: deleteResult.deletedCount,
+    });
+  } catch (error) {
+    console.error("❌ Failed to clear catalog:", error);
+    res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   getProducts,
+  getProductByBarcode,
   createProduct,
   updateProduct,
   deleteProduct,
   systemResetDatabase,
+  clearCatalog,
 };
 
 

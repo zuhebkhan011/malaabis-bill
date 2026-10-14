@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Capacitor } from "@capacitor/core";
 import SyncIndicator from "../SyncIndicator";
+import GlobalSearchModal from "./GlobalSearchModal";
 
 function DrawerNavItem({ active, icon, label, onClick }) {
   return (
@@ -64,10 +65,25 @@ export default function AppShell({
   socketStatus,
   setOperatingSystemTab,
   setSearchQuery,
+  invoices = [],
+  products = [],
 }) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState("");
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+
+  // Global hotkey Ctrl+K / Cmd+K to open Search
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const userRole = user?.role || (user?.username === "admin" ? "admin" : "staff");
 
@@ -90,18 +106,17 @@ export default function AppShell({
   };
 
   const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    if (!drawerSearch.trim()) return;
-    if (setSearchQuery && setOperatingSystemTab) {
-      setSearchQuery(drawerSearch);
-      setOperatingSystemTab("search");
-      setCurrentView("operating_system");
-      setIsDrawerOpen(false);
-      setDrawerSearch("");
-    }
+    e?.preventDefault();
+    setIsSearchOpen(true);
+    setIsDrawerOpen(false);
   };
 
   const navigateToOS = (tab) => {
+    if (tab === "search") {
+      setIsSearchOpen(true);
+      setIsDrawerOpen(false);
+      return;
+    }
     if (setOperatingSystemTab) {
       setOperatingSystemTab(tab);
       setSearchQuery("");
@@ -170,18 +185,26 @@ export default function AppShell({
           </div>
 
           {/* Global Search Bar */}
-          {hasAccess("operating_system") && (
-            <form onSubmit={handleSearchSubmit} className="relative">
-              <input
-                type="text"
-                placeholder="Search everywhere..."
-                value={drawerSearch}
-                onChange={(e) => setDrawerSearch(e.target.value)}
-                className="w-full bg-[#131313] border border-white/5 rounded-xl py-2 pl-9 pr-4 text-xs focus:outline-none focus:border-primary/50 text-on-surface"
-              />
-              <span className="material-symbols-outlined absolute left-3 top-2 text-secondary text-sm">search</span>
-            </form>
-          )}
+          <form onSubmit={handleSearchSubmit} className="relative">
+            <input
+              type="text"
+              placeholder="Search store (Ctrl+K)..."
+              value={drawerSearch}
+              onFocus={() => {
+                setIsSearchOpen(true);
+                setIsDrawerOpen(false);
+              }}
+              onChange={(e) => setDrawerSearch(e.target.value)}
+              className="w-full bg-[#131313] border border-white/5 rounded-xl py-2 pl-9 pr-4 text-xs focus:outline-none focus:border-primary/50 text-on-surface cursor-pointer"
+            />
+            <button
+              type="submit"
+              className="material-symbols-outlined absolute left-3 top-2 text-primary text-sm cursor-pointer"
+              title="Search"
+            >
+              search
+            </button>
+          </form>
         </div>
 
         {/* Drawer Scrollable Content */}
@@ -350,6 +373,12 @@ export default function AppShell({
           {hasAccess("dashboard") && (
             <NavItem active={currentView === "dashboard"} icon="dashboard" label="Dashboard" onClick={() => setCurrentView("dashboard")} />
           )}
+          <NavItem
+            active={isSearchOpen}
+            icon="search"
+            label="Search"
+            onClick={() => setIsSearchOpen(true)}
+          />
           {hasAccess("billing") && (
             <NavItem active={currentView === "billing"} icon="receipt_long" label="POS Billing" onClick={() => setCurrentView("billing")} />
           )}
@@ -400,7 +429,21 @@ export default function AppShell({
             <h1 className="font-headline text-base md:text-lg tracking-widest text-primary">MALAABIS STUDIO</h1>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
+            {/* Universal Search Button */}
+            <button
+              id="header-search-btn"
+              onClick={() => setIsSearchOpen(true)}
+              className="flex items-center gap-2 px-3 py-2 rounded-xl bg-surface-container border border-white/5 hover:border-primary/40 text-secondary hover:text-white transition-all cursor-pointer text-xs"
+              title="Open Search (Ctrl+K)"
+            >
+              <span className="material-symbols-outlined text-primary text-base">search</span>
+              <span className="hidden sm:inline font-semibold">Search</span>
+              <kbd className="hidden md:inline-block px-1.5 py-0.5 rounded bg-white/5 border border-white/10 font-mono text-[9px] text-outline ml-1">
+                Ctrl+K
+              </kbd>
+            </button>
+
             <SyncIndicator isOffline={isOffline} syncStatus={syncStatus} socketStatus={socketStatus} />
 
             {/* Notification Center Bell */}
@@ -473,6 +516,16 @@ export default function AppShell({
           </button>
         )}
       </div>
+
+      {/* Global Search Everywhere Modal */}
+      <GlobalSearchModal
+        isOpen={isSearchOpen}
+        onClose={() => setIsSearchOpen(false)}
+        invoices={invoices}
+        products={products}
+        onSelectProduct={() => setCurrentView("inventory")}
+        onSelectInvoice={() => setCurrentView("saved_invoices")}
+      />
     </div>
   );
 }

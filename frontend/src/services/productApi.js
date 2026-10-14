@@ -25,6 +25,10 @@ export async function getProducts() {
   return requestJson("/products");
 }
 
+export async function getProductByBarcode(barcode) {
+  return requestJson(`/products/barcode/${encodeURIComponent(barcode)}`);
+}
+
 export async function createProduct(productData) {
   return requestJson("/products", {
     method: "POST",
@@ -47,6 +51,12 @@ export async function removeProduct(id) {
 
 export async function resetDatabase() {
   return requestJson("/products/system-reset-database", {
+    method: "POST",
+  });
+}
+
+export async function clearCatalog() {
+  return requestJson("/products/catalog/clear", {
     method: "POST",
   });
 }

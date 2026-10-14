@@ -59,14 +59,19 @@ export default function AIOperatingSystemPage({ activeTab: propActiveTab, setAct
   };
 
   const executeSearch = async (query) => {
-    if (!query.trim()) return;
+    const clean = String(query || "").trim();
+    if (!clean) {
+      setSearchResults(null);
+      setSearchLoading(false);
+      return;
+    }
     setSearchLoading(true);
     try {
-      const results = await purchaseImportService.searchBI(query);
-      setSearchResults(results);
+      const results = await purchaseImportService.searchBI(clean);
+      setSearchResults(results || { bills: [], logs: [], suppliers: [], products: [] });
     } catch (err) {
-      console.error(err);
-      alert("Global search query failed.");
+      console.warn("Global search query failed:", err);
+      setSearchResults({ bills: [], logs: [], suppliers: [], products: [] });
     } finally {
       setSearchLoading(false);
     }
@@ -74,7 +79,7 @@ export default function AIOperatingSystemPage({ activeTab: propActiveTab, setAct
 
   // Search Everywhere
   const handleGlobalSearch = async (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     executeSearch(searchQuery);
   };
 
