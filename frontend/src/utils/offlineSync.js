@@ -58,7 +58,15 @@ async function enqueue(item) {
   const db = await openDB();
   const tx = db.transaction(STORE_QUEUE, "readwrite");
   const store = tx.objectStore(STORE_QUEUE);
-  const record = { ...item, id: item.id || `${Date.now()}-${Math.random().toString(36).slice(2,6)}`, createdAt: Date.now(), status: item.status || "pending" };
+  const record = {
+    ...item,
+    id: item.id || `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: item.createdAt || Date.now(),
+    status: item.status || "pending",
+    retryCount: item.retryCount || 0,
+    lastError: item.lastError || null,
+    lastAttemptAt: item.lastAttemptAt || null,
+  };
   store.put(record);
   return tx.complete || new Promise((res) => (tx.oncomplete = res)).then(() => record);
 }
@@ -80,6 +88,71 @@ async function deleteQueueItem(id) {
   const store = tx.objectStore(STORE_QUEUE);
   store.delete(id);
   return tx.complete || new Promise((res) => (tx.oncomplete = res));
+}
+
+async function updateQueueItem(id, updates) {
+  const db = await openDB();
+  const tx = db.transaction(STORE_QUEUE, "readwrite");
+  const store = tx.objectStore(STORE_QUEUE);
+  return new Promise((resolve, reject) => {
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const existing = req.result;
+      if (existing) {
+        const updated = { ...existing, ...updates };
+        store.put(updated);
+        resolve(updated);
+      } else {
+        resolve(null);
+      }
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function retryAllFailedQueueItems() {
+  const db = await openDB();
+  const tx = db.transaction(STORE_QUEUE, "readwrite");
+  const store = tx.objectStore(STORE_QUEUE);
+  return new Promise((resolve, reject) => {
+    const req = store.getAll();
+    req.onsuccess = () => {
+      const items = req.result || [];
+      let count = 0;
+      items.forEach((item) => {
+        if (item.status === "failed") {
+          item.status = "pending";
+          item.retryCount = 0;
+          item.lastError = null;
+          store.put(item);
+          count++;
+        }
+      });
+      resolve(count);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function clearFailedQueueItems() {
+  const db = await openDB();
+  const tx = db.transaction(STORE_QUEUE, "readwrite");
+  const store = tx.objectStore(STORE_QUEUE);
+  return new Promise((resolve, reject) => {
+    const req = store.getAll();
+    req.onsuccess = () => {
+      const items = req.result || [];
+      let count = 0;
+      items.forEach((item) => {
+        if (item.status === "failed") {
+          store.delete(item.id);
+          count++;
+        }
+      });
+      resolve(count);
+    };
+    req.onerror = () => reject(req.error);
+  });
 }
 
 // ─── Invoice Storage ──────────────────────────────────────────────────────────
@@ -201,7 +274,8 @@ async function updateQueuedBill(id, updatedPayload) {
 
 export {
   putProducts, getAllProducts, clearCatalogStorage,
-  enqueue, getQueue, deleteQueueItem,
+  enqueue, getQueue, deleteQueueItem, updateQueueItem,
+  retryAllFailedQueueItems, clearFailedQueueItems,
   putInvoice, getAllInvoices, deleteInvoice,
   putProductImage, getProductImage, getAllProductImages, deleteProductImage,
   updateQueuedBill

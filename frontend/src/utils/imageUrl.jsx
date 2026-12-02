@@ -1,4 +1,4 @@
-import { API_BASE_URL } from "../services/productApi";
+import { getApiBaseUrl } from "../services/apiConfig";
 
 // Curated high-quality fashion fallback images from Unsplash
 const FASHION_FALLBACKS = [
@@ -22,7 +22,7 @@ export const getProductImageUrl = (url) => {
   }
 
   // Local /uploads/ path — prefix with backend API base URL
-  const base = (API_BASE_URL || "https://malaabis-bill.onrender.com").replace(/\/$/, "");
+  const base = getApiBaseUrl();
   const path = url.startsWith("/") ? url : `/${url}`;
   return `${base}${path}`;
 };

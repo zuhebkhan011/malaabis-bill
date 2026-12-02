@@ -1,35 +1,93 @@
 /**
  * Central API base URL resolver for all frontend services.
  *
- * Routing Logic:
- * 1. Android APK (Capacitor native platform):
- *    → Uses VITE_API_URL (Render production backend) — works from any network.
+ * Routing Priority:
+ * 1. User manual override stored in localStorage ("malaabis_api_url")
+ *    → With native Android validation (rejects invalid loopback/localhost strings).
  *
- * 2. Desktop/browser on localhost:
+ * 2. Native Capacitor (Android APK / iOS):
+ *    → Uses VITE_API_URL or defaults to Render cloud backend: "https://malaabis-bill.onrender.com"
+ *
+ * 3. Desktop/browser on localhost:
  *    → Uses http://localhost:5000 directly.
  *
- * 3. Desktop/browser accessed via LAN IP (e.g. http://192.168.1.14:5173):
+ * 4. Desktop/browser accessed via LAN IP (e.g. http://192.168.0.112:5173):
  *    → Uses http://<that-same-ip>:5000 automatically.
  *
- * 4. Production web (any other host):
- *    → Uses VITE_API_URL (Render production backend).
+ * 5. Production web / Fallback:
+ *    → Uses VITE_API_URL or Render production backend.
  */
 
 import { Capacitor } from "@capacitor/core";
 
+export const DEFAULT_PROD_URL = "https://malaabis-bill.onrender.com";
+
+export function getCustomApiBaseUrl() {
+  if (typeof window !== "undefined" && window.localStorage) {
+    const custom = window.localStorage.getItem("malaabis_api_url");
+    if (custom && typeof custom === "string" && custom.trim().length > 0) {
+      const clean = custom.trim().replace(/\/+$/, "");
+
+      // Safety on Native Android: block invalid loopback addresses that point to the phone itself
+      if (Capacitor.isNativePlatform()) {
+        const isLoopback =
+          clean.includes("localhost") ||
+          clean.includes("127.0.0.1") ||
+          clean.startsWith("capacitor://") ||
+          clean.startsWith("file://");
+
+        if (isLoopback) {
+          console.warn("[API] Ignoring loopback address on native platform:", clean);
+          window.localStorage.removeItem("malaabis_api_url");
+          return null;
+        }
+      }
+
+      return clean;
+    }
+  }
+  return null;
+}
+
+export function isCustomApiBaseUrl() {
+  return Boolean(getCustomApiBaseUrl());
+}
+
+export function setCustomApiBaseUrl(url) {
+  if (typeof window !== "undefined" && window.localStorage) {
+    if (!url || !url.trim()) {
+      window.localStorage.removeItem("malaabis_api_url");
+    } else {
+      const cleanUrl = url.trim().replace(/\/+$/, "");
+      window.localStorage.setItem("malaabis_api_url", cleanUrl);
+    }
+    API_BASE_URL = getApiBaseUrl();
+    window.dispatchEvent(new CustomEvent("malaabis_api_url_changed", { detail: API_BASE_URL }));
+  }
+}
+
+export function resetApiBaseUrl() {
+  setCustomApiBaseUrl(null);
+}
+
 export function getApiBaseUrl() {
+  // 1. User override from localStorage takes absolute precedence (if valid)
+  const custom = getCustomApiBaseUrl();
+  if (custom) {
+    return custom;
+  }
+
   const prodUrl =
     (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL) ||
     (typeof process !== "undefined" && process.env?.VITE_API_URL) ||
-    "https://malaabis-bill.onrender.com";
+    DEFAULT_PROD_URL;
 
-  // Android / iOS native WebView (Capacitor) → always use Render production
+  // 2. Android / iOS native WebView (Capacitor) -> always default to Render production
   if (Capacitor.isNativePlatform()) {
-    console.log("[API] Native platform → using Render backend:", prodUrl);
-    return prodUrl;
+    return prodUrl.replace(/\/+$/, "");
   }
 
-  // Web browser: resolve dynamically from the current hostname
+  // 3. Web browser: resolve dynamically from current hostname
   if (typeof window !== "undefined") {
     const hostname = window.location.hostname;
     const isLocalhost = hostname === "localhost" || hostname === "127.0.0.1";
@@ -46,8 +104,8 @@ export function getApiBaseUrl() {
     }
   }
 
-  return prodUrl;
+  return prodUrl.replace(/\/+$/, "");
 }
 
-// Singleton – resolved once at module load time
-export const API_BASE_URL = getApiBaseUrl();
+// Exported singleton variable, updated automatically when setCustomApiBaseUrl is called
+export let API_BASE_URL = getApiBaseUrl();

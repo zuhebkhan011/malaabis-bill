@@ -1,6 +1,6 @@
 import React from "react";
 
-export default function SyncIndicator({ isOffline, syncStatus, socketStatus }) {
+export default function SyncIndicator({ isOffline, syncStatus, socketStatus, onClick }) {
   // 1. Determine Cloud local DB sync state
   let cloudIcon = "cloud";
   let cloudLabel = "Online";
@@ -44,7 +44,12 @@ export default function SyncIndicator({ isOffline, syncStatus, socketStatus }) {
   }
 
   return (
-    <div className="flex items-center gap-2 sm:gap-3 bg-[#151515] px-2.5 sm:px-3.5 py-1.5 rounded-full border border-[#4d4635]/25 shadow-inner shrink-0">
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-2 sm:gap-3 bg-[#151515] hover:bg-[#1f1f1f] px-2.5 sm:px-3.5 py-1.5 rounded-full border border-[#4d4635]/25 hover:border-primary/40 shadow-inner shrink-0 cursor-pointer transition-all"
+      title="Click to view live Sync & Connectivity Status"
+    >
       {/* Cloud Local Cache Status */}
       <div className={`flex items-center gap-1 sm:gap-1.5 text-[10px] font-semibold tracking-wider uppercase ${cloudCls}`} title={`Database sync: ${cloudLabel}`}>
         <span className={`material-symbols-outlined text-sm ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}>{cloudIcon}</span>
@@ -69,6 +74,6 @@ export default function SyncIndicator({ isOffline, syncStatus, socketStatus }) {
           {socketStatus === "connected" ? "LIVE" : socketStatus === "connecting" ? "SYNC" : "OFFLINE"}
         </span>
       </div>
-    </div>
+    </button>
   );
 }

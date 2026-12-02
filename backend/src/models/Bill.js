@@ -42,6 +42,12 @@ const billItemSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    finalUnitPrice: {
+      type: Number,
+      default: function () {
+        return this.price || 0;
+      },
+    },
     discountType: {
       type: String,
       enum: ["none", "flat", "fixed", "percent", "percentage"],
@@ -52,6 +58,10 @@ const billItemSchema = new mongoose.Schema(
       default: 0,
     },
     discountAmount: {
+      type: Number,
+      default: 0,
+    },
+    unitDiscount: {
       type: Number,
       default: 0,
     },
@@ -70,6 +80,9 @@ const billItemSchema = new mongoose.Schema(
     lineTotal: {
       type: Number,
       required: true,
+      default: function () {
+        return (this.finalUnitPrice ?? this.price ?? 0) * (this.quantity || 1);
+      },
     },
   },
   { _id: false }
@@ -98,6 +111,10 @@ const billSchema = new mongoose.Schema(
       type: [billItemSchema],
       required: true,
       validate: [(items) => items.length > 0, "Bill must have at least one item"],
+    },
+    mrpTotal: {
+      type: Number,
+      default: 0,
     },
     subtotal: {
       type: Number,

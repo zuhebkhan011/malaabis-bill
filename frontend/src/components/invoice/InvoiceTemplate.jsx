@@ -2,6 +2,7 @@ import React from "react";
 import Barcode from "react-barcode";
 import QRCode from "react-qr-code";
 import { formatINR } from "../../utils/currency";
+import { calculateBillPricing, formatDiscountLabel } from "../../utils/pricing";
 
 const ReactBarcode = Barcode.default || Barcode;
 const ReactQRCode = QRCode.default || QRCode;
@@ -27,21 +28,30 @@ const STORE_INFO = {
 export default function InvoiceTemplate({ invoice, responsive = false }) {
   if (!invoice) return null;
 
-  const items = invoice.items || [];
-  const subtotal = Number(invoice.subtotal || 0);
-  const discountAmount = Number(invoice.discountAmount || 0);
-  const grandTotal = Number(invoice.total || 0);
   const invoiceDate = new Date(invoice.createdAt || Date.now());
 
-  const totalItemDiscount = Number(
-    invoice.totalItemDiscount !== undefined
-      ? invoice.totalItemDiscount
-      : items.reduce((sum, item) => sum + (Number(item.discountAmount) || 0), 0)
+  // Use shared pricing engine as single source of truth (handles fallbacks for legacy bills)
+  const pricing = calculateBillPricing(
+    invoice.items || [],
+    invoice.discountType || "none",
+    invoice.discountValue || invoice.discountAmount || 0,
+    ""
   );
-  const grossMRP = items.reduce(
-    (sum, item) => sum + (Number(item.mrp || item.originalPrice || item.price || 0) * (Number(item.quantity) || 1)),
-    0
+
+  const items = pricing.items;
+  const mrpTotal = pricing.mrpTotal;
+  const totalItemDiscount = pricing.totalItemDiscount;
+
+  const billDiscountAmount = Number(
+    invoice.discountAmount !== undefined && Number(invoice.discountAmount) > 0
+      ? invoice.discountAmount
+      : pricing.billDiscountAmount
   );
+
+  const calculatedGrandTotal = Math.max(0, mrpTotal - totalItemDiscount - billDiscountAmount);
+  const grandTotal = (invoice.total !== undefined && Number(invoice.total) > 0 && Number(invoice.total) <= calculatedGrandTotal)
+    ? Number(invoice.total)
+    : calculatedGrandTotal;
 
   // JSON string for QR Code scanning
   const qrValue = JSON.stringify({
@@ -243,16 +253,14 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
               <th style={{ padding: "10px 10px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "center" }}>QTY</th>
               <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>MRP</th>
               <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>DISCOUNT</th>
-              <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>FINAL</th>
+              <th style={{ padding: "10px 12px", fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.1em", textAlign: "right" }}>TOTAL</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item, index) => {
-              const itemMrp = Number(item.mrp ?? item.originalPrice ?? item.price ?? 0);
-              const unitDiscount = Number(item.discountAmount ?? (itemMrp > (item.customPrice ?? item.price) ? itemMrp - (item.customPrice ?? item.price) : 0));
-              const finalUnitPrice = Math.max(0, itemMrp - unitDiscount);
               const qty = item.quantity || 1;
-              const lineTotal = Number(item.lineTotal ?? (finalUnitPrice * qty));
+              const hasDiscount = (item.unitDiscount || 0) > 0;
+              const discountText = formatDiscountLabel(item);
               
               return (
                 <tr
@@ -275,14 +283,14 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
                   <td style={{ padding: "11px 10px", textAlign: "center", fontSize: "13px", fontWeight: "600" }}>
                     {qty}
                   </td>
-                  <td style={{ padding: "11px 12px", textAlign: "right", fontSize: "13px", color: unitDiscount > 0 ? "#888888" : "#111111", textDecoration: unitDiscount > 0 ? "line-through" : "none" }}>
-                    {formatINR(itemMrp)}
+                  <td style={{ padding: "11px 12px", textAlign: "right", fontSize: "13px", color: hasDiscount ? "#888888" : "#111111", textDecoration: hasDiscount ? "line-through" : "none" }}>
+                    {formatINR(item.mrp)}
                   </td>
-                  <td style={{ padding: "11px 12px", textAlign: "right", color: unitDiscount > 0 ? "#10b981" : "#888888", fontSize: "13px", fontWeight: unitDiscount > 0 ? "600" : "normal" }}>
-                    {unitDiscount > 0 ? `-${formatINR(unitDiscount * qty)}` : "—"}
+                  <td style={{ padding: "11px 12px", textAlign: "right", color: hasDiscount ? "#10b981" : "#888888", fontSize: "13px", fontWeight: hasDiscount ? "600" : "normal" }}>
+                    {discountText}
                   </td>
                   <td style={{ padding: "11px 12px", textAlign: "right", fontWeight: "700", fontSize: "13px", color: "#111111" }}>
-                    {formatINR(lineTotal)}
+                    {formatINR(item.lineTotal)}
                   </td>
                 </tr>
               );
@@ -353,21 +361,21 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
         {/* Right Side: Pricing subtotals */}
         <div style={{ display: "flex", flexDirection: "column", gap: "8px", justifyContent: "flex-end" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "#222222" }}>
-            <span>Subtotal (MRP):</span>
-            <span style={{ fontWeight: "600" }}>{formatINR(grossMRP > 0 ? grossMRP : subtotal)}</span>
+            <span>MRP Total:</span>
+            <span style={{ fontWeight: "600" }}>{formatINR(mrpTotal)}</span>
           </div>
 
           {totalItemDiscount > 0 && (
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "#10b981" }}>
-              <span>Item Discounts:</span>
-              <span style={{ fontWeight: "600" }}>-{formatINR(totalItemDiscount)}</span>
+              <span>Item Discount:</span>
+              <span style={{ fontWeight: "600" }}>- {formatINR(totalItemDiscount)}</span>
             </div>
           )}
 
-          {discountAmount > 0 && (
+          {billDiscountAmount > 0 && (
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "#10b981" }}>
               <span>Bill Discount:</span>
-              <span style={{ fontWeight: "600" }}>-{formatINR(discountAmount)}</span>
+              <span style={{ fontWeight: "600" }}>- {formatINR(billDiscountAmount)}</span>
             </div>
           )}
 
@@ -409,17 +417,19 @@ export default function InvoiceTemplate({ invoice, responsive = false }) {
         }}
       >
         {/* Barcode block */}
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "3px" }}>
-          <ReactBarcode
-            value={(invoice.invoiceNumber || "ML-INVOICE").replace("#", "")}
-            height={48}
-            width={1.8}
-            fontSize={12}
-            background="#ffffff"
-            lineColor="#111111"
-            renderer="canvas"
-            margin={0}
-          />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "3px", maxWidth: "100%", overflow: "hidden" }}>
+          <div style={{ maxWidth: "100%", overflow: "hidden" }}>
+            <ReactBarcode
+              value={(invoice.invoiceNumber || "ML-INVOICE").replace("#", "")}
+              height={44}
+              width={1.4}
+              fontSize={11}
+              background="#ffffff"
+              lineColor="#111111"
+              renderer="canvas"
+              margin={0}
+            />
+          </div>
           <span style={{ fontSize: "10px", color: "#666666", letterSpacing: "0.08em", textTransform: "uppercase", marginTop: "2px" }}>
             SCANNABLE INVOICE BARCODE
           </span>

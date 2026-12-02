@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { formatINR } from "../../utils/currency";
 import ProductImage from "../ProductImage";
+import { calculateItemPricing, validateItemPriceAndDiscount } from "../../utils/pricing";
 
 export default function ScannedProductModal({
   open,
@@ -15,43 +16,116 @@ export default function ScannedProductModal({
   const isVisible = Boolean(open || isOpen);
   const [quantity, setQuantity] = useState(1);
   const [selectedSize, setSelectedSize] = useState("");
+  const [sellingPriceInput, setSellingPriceInput] = useState("");
+  const [discountType, setDiscountType] = useState("none");
+  const [discountValue, setDiscountValue] = useState("");
+  const addButtonRef = useRef(null);
 
-  React.useEffect(() => {
+  const catalogPrice = Number(product?.price ?? product?.mrp ?? 0);
+  const cost = Number(product?.purchasePrice ?? product?.cost ?? 0);
+  const stock = Number(product?.stock ?? 0);
+
+  useEffect(() => {
     if (product) {
       setSelectedSize(product.size || "Free Size");
       setQuantity(1);
+      setSellingPriceInput(catalogPrice > 0 ? String(catalogPrice) : "");
+
+      const rawDiscType = String(product.discountType || "none").toLowerCase();
+      const initialType = rawDiscType === "percent" || rawDiscType === "percentage"
+        ? "percent"
+        : (rawDiscType === "flat" || rawDiscType === "fixed" || Number(product.discount || 0) > 0 ? "flat" : "none");
+      
+      setDiscountType(initialType);
+      const initialVal = product.discountValue ?? product.discount;
+      setDiscountValue(initialVal !== undefined && initialVal !== null && initialVal !== 0 ? String(initialVal) : "");
     }
   }, [product, isVisible]);
+
+  // Autofocus the ADD TO INVOICE button when opened and valid
+  useEffect(() => {
+    if (isVisible && !notFound && product) {
+      const timer = setTimeout(() => {
+        addButtonRef.current?.focus();
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+  }, [isVisible, notFound, product]);
 
   if (!isVisible) return null;
 
   const currentSize = selectedSize || product?.size || "Free Size";
-  const mrp = Number(product?.mrp || product?.price || 0);
-  const sellingPrice = Number(product?.price || 0);
-  const cost = Number(product?.purchasePrice || product?.cost || 0);
-  const discount = Math.max(0, Number(product?.discount || (mrp > sellingPrice ? mrp - sellingPrice : 0)));
-  const stock = Number(product?.stock ?? 0);
+  const numSellingPrice = Number(sellingPriceInput);
+  const isPriceEdited = !isNaN(numSellingPrice) && sellingPriceInput !== "" && numSellingPrice !== catalogPrice;
+
+  // Real-time validation using shared pricing engine
+  const validation = validateItemPriceAndDiscount({
+    mrp: sellingPriceInput,
+    cost,
+    discountType,
+    discountValue,
+  });
+
+  // Calculate line pricing using shared pricing util
+  const pricing = calculateItemPricing({
+    mrp: !isNaN(numSellingPrice) && numSellingPrice > 0 ? numSellingPrice : catalogPrice,
+    cost,
+    discountType,
+    discountValue: Number(discountValue) || 0,
+    quantity,
+  });
+
+  const finalUnitPrice = pricing.finalUnitPrice;
+  const lineTotal = pricing.lineTotal;
+  const unitDiscount = pricing.unitDiscount;
+  const isAddDisabled = !validation.isValid || stock <= 0;
 
   const handleAdd = () => {
-    if (!product || notFound) return;
+    if (!product || notFound || isAddDisabled) return;
     const targetQty = Number(quantity) > 0 ? Number(quantity) : 1;
     const targetSize = currentSize || product.size || "Free Size";
+
     const itemData = {
       ...product,
-      size: targetSize,
+      mrp: numSellingPrice,
+      originalPrice: numSellingPrice,
+      cost,
+      price: finalUnitPrice,
+      finalUnitPrice,
+      customPrice: finalUnitPrice,
+      discountType: pricing.discountType,
+      discountValue: Number(discountValue) || 0,
+      discountAmount: unitDiscount,
+      unitDiscount,
+      lineDiscount: pricing.totalDiscount,
+      lineTotal,
       quantity: targetQty,
+      size: targetSize,
     };
+
     onAddToCart(itemData, targetQty, targetSize);
     onClose();
   };
 
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!isAddDisabled) {
+        handleAdd();
+      }
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-modal-pop">
+    <div
+      className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-modal-pop"
+      onKeyDown={handleKeyDown}
+    >
       <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg bg-[#141414] border border-[#4d4635]/30 rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.8)]">
+      <div className="relative z-10 w-full max-w-lg max-h-[92vh] flex flex-col bg-[#141414] border border-[#4d4635]/30 rounded-3xl overflow-hidden shadow-[0_24px_70px_rgba(0,0,0,0.8)]">
         
         {/* Header */}
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-black/40">
+        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-black/40 shrink-0">
           <div className="flex items-center gap-2.5">
             <span className="material-symbols-outlined text-primary text-2xl">
               {notFound ? "error" : "barcode_scanner"}
@@ -73,8 +147,8 @@ export default function ScannedProductModal({
           </button>
         </div>
 
-        {/* Content */}
-        <div className="p-6">
+        {/* Scrollable Content Body */}
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
           {notFound ? (
             <div className="text-center py-8">
               <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto mb-4">
@@ -92,7 +166,7 @@ export default function ScannedProductModal({
               </p>
             </div>
           ) : (
-            <div className="space-y-5">
+            <div className="space-y-4">
               {/* Top product card with image & badge */}
               <div className="flex gap-4 items-center bg-black/40 border border-white/5 p-3.5 rounded-2xl">
                 <div className="w-20 h-20 rounded-xl overflow-hidden bg-surface-container-high shrink-0 border border-white/10">
@@ -123,32 +197,147 @@ export default function ScannedProductModal({
 
               {/* Complete Product Details Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="bg-black/30 border border-white/5 p-3 rounded-xl">
+                <div className="bg-black/30 border border-white/5 p-3 rounded-xl flex flex-col justify-between">
                   <span className="text-[10px] text-secondary font-semibold uppercase tracking-wider block">Dress Size</span>
-                  <span className="text-base font-bold text-white mt-0.5 block">{currentSize}</span>
+                  <span className="text-base font-bold text-white mt-1 block">{currentSize}</span>
                 </div>
-                <div className="bg-black/30 border border-white/5 p-3 rounded-xl">
+                
+                <div className="bg-black/30 border border-white/5 p-3 rounded-xl flex flex-col justify-between">
                   <span className="text-[10px] text-secondary font-semibold uppercase tracking-wider block">Available Stock</span>
-                  <span className={`text-base font-bold mt-0.5 block ${stock > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                  <span className={`text-base font-bold mt-1 block ${stock > 0 ? "text-emerald-400" : "text-red-400"}`}>
                     {stock > 0 ? `${stock} in stock` : "Out of stock"}
                   </span>
                 </div>
-                <div className="bg-black/30 border border-white/5 p-3 rounded-xl">
+
+                {/* Product Cost - consistent font */}
+                <div className="bg-black/30 border border-white/5 p-3 rounded-xl flex flex-col justify-between">
                   <span className="text-[10px] text-secondary font-semibold uppercase tracking-wider block">Product Cost</span>
-                  <span className="text-base font-bold text-secondary mt-0.5 block">{formatINR(cost)}</span>
+                  <span className="text-base font-bold text-secondary mt-1 block">{formatINR(cost)}</span>
                 </div>
-                <div className="bg-black/30 border border-white/5 p-3 rounded-xl">
-                  <span className="text-[10px] text-primary font-semibold uppercase tracking-wider block">Selling Price</span>
-                  <span className="text-base font-headline font-bold text-primary mt-0.5 block">{formatINR(sellingPrice)}</span>
+
+                {/* Editable Selling Price Card - consistent font */}
+                <div
+                  className={`p-3 rounded-xl flex flex-col justify-between transition-all ${
+                    validation.priceError
+                      ? "bg-red-500/10 border border-red-500/50"
+                      : "bg-black/30 border border-white/5"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-primary font-semibold uppercase tracking-wider">Selling Price</span>
+                    {isPriceEdited && (
+                      <span className="px-1.5 py-0.5 rounded text-[8px] uppercase tracking-wider font-extrabold bg-[#f2ca50]/15 text-[#f2ca50] border border-[#f2ca50]/30">
+                        Edited
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 mt-1">
+                    <span className="text-sm font-bold text-primary">₹</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={sellingPriceInput}
+                      onChange={(e) => setSellingPriceInput(e.target.value)}
+                      className={`w-full bg-transparent font-bold text-base text-primary focus:outline-none ${
+                        validation.priceError ? "text-red-400" : ""
+                      }`}
+                      placeholder="0"
+                    />
+                  </div>
+                  {isPriceEdited && (
+                    <button
+                      type="button"
+                      onClick={() => setSellingPriceInput(String(catalogPrice))}
+                      className="text-[10px] text-secondary hover:text-white underline mt-1 text-left cursor-pointer"
+                    >
+                      Reset ({formatINR(catalogPrice)})
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* Size Selector if product or user wants to customize size */}
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <label className="text-xs font-semibold text-secondary uppercase tracking-wider">
+              {/* Price validation error banner */}
+              {validation.priceError && (
+                <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-semibold flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                  <span>{validation.priceError}</span>
+                </div>
+              )}
+
+              {/* Discount Row Section */}
+              <div className="bg-black/30 border border-white/5 p-3.5 rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-1">
+                  <label className="text-xs font-semibold text-secondary uppercase tracking-wider">
+                    Discount Option
+                  </label>
+                  <span className="text-[11px] text-secondary">
+                    {validation.maxAllowedDiscount > 0 ? (
+                      <>Max discount: <strong className="text-on-surface">{formatINR(validation.maxAllowedDiscount)}</strong> ({validation.maxPercentDiscount}%)</>
+                    ) : (
+                      <span className="text-amber-400">Max discount allowed: ₹0 (price = cost)</span>
+                    )}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    value={discountType}
+                    onChange={(e) => {
+                      setDiscountType(e.target.value);
+                      setDiscountValue("");
+                    }}
+                    className="bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:border-primary cursor-pointer shrink-0"
+                  >
+                    <option value="none">No Discount</option>
+                    <option value="flat">Flat ₹</option>
+                    <option value="percent">% Off</option>
+                  </select>
+
+                  {discountType !== "none" && (
+                    <div className="flex-1 relative">
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder={discountType === "percent" ? "Discount % (0-100)" : "Discount ₹ amount"}
+                        value={discountValue}
+                        onChange={(e) => setDiscountValue(e.target.value)}
+                        className={`w-full bg-[#1c1c1c] text-on-surface border rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none ${
+                          validation.discountError
+                            ? "border-red-500 bg-red-500/10 text-red-300 focus:border-red-500"
+                            : "border-[#4d4635]/35 focus:border-primary"
+                        }`}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {validation.discountError && (
+                  <p className="text-[11px] text-red-400 font-medium flex items-center gap-1">
+                    <span className="material-symbols-outlined text-xs shrink-0">error</span>
+                    <span>{validation.discountError}</span>
+                  </p>
+                )}
+
+                {/* Live Preview Line */}
+                <div className="flex items-center justify-between text-xs pt-1.5 border-t border-white/5">
+                  <span className="text-secondary">
+                    Final unit: <strong className="text-primary font-bold text-sm">{formatINR(finalUnitPrice)}</strong>
+                  </span>
+                  {unitDiscount > 0 && (
+                    <span className="text-emerald-400 font-semibold text-[11px]">
+                      You save {formatINR(unitDiscount)}/unit
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Size Selector */}
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <label className="text-xs font-semibold text-secondary uppercase tracking-wider shrink-0">
                   Select Size:
                 </label>
-                <div className="flex gap-1.5 flex-wrap">
+                <div className="flex gap-1.5 flex-wrap justify-end">
                   {["XS", "S", "M", "L", "XL", "XXL", "Free Size"].map((s) => (
                     <button
                       key={s}
@@ -195,8 +384,8 @@ export default function ScannedProductModal({
           )}
         </div>
 
-        {/* Footer Actions */}
-        <div className="p-4 sm:p-6 border-t border-white/10 bg-black/40 flex gap-3">
+        {/* Sticky Footer Actions */}
+        <div className="p-4 sm:p-5 border-t border-white/10 bg-black/60 flex gap-3 shrink-0">
           <button
             type="button"
             onClick={onClose}
@@ -206,13 +395,14 @@ export default function ScannedProductModal({
           </button>
           {!notFound && (
             <button
+              ref={addButtonRef}
               type="button"
               onClick={handleAdd}
-              disabled={stock <= 0}
-              className="flex-1 h-11 rounded-xl bg-primary hover:bg-primary/90 text-black font-bold text-xs uppercase tracking-wider shadow-[0_0_20px_rgba(242,202,80,0.3)] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
+              disabled={isAddDisabled}
+              className="flex-2 h-11 rounded-xl bg-primary hover:bg-primary/90 text-black font-bold text-xs uppercase tracking-wider shadow-[0_0_20px_rgba(242,202,80,0.3)] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <span className="material-symbols-outlined text-base">add_shopping_cart</span>
-              Add to Invoice (₹{sellingPrice * quantity})
+              Add to Invoice ({formatINR(lineTotal)})
             </button>
           )}
         </div>

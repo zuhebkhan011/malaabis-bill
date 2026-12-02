@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Capacitor } from "@capacitor/core";
 import SyncIndicator from "../SyncIndicator";
 import GlobalSearchModal from "./GlobalSearchModal";
+import SyncStatusModal from "../sync/SyncStatusModal";
 
 function DrawerNavItem({ active, icon, label, onClick }) {
   return (
@@ -72,6 +73,7 @@ export default function AppShell({
   const [isAlertsOpen, setIsAlertsOpen] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState("");
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
 
   // Global hotkey Ctrl+K / Cmd+K to open Search
   useEffect(() => {
@@ -173,7 +175,14 @@ export default function AppShell({
           </div>
 
           {/* Status Badges */}
-          <div className="flex flex-wrap gap-2 text-[10px] font-semibold">
+          <div
+            onClick={() => {
+              setIsSyncModalOpen(true);
+              setIsDrawerOpen(false);
+            }}
+            className="flex flex-wrap gap-2 text-[10px] font-semibold cursor-pointer"
+            title="Click to view Sync Status"
+          >
             <span className={`px-2.5 py-1 rounded-full flex items-center gap-1.5 ${isOffline ? 'bg-red-500/10 text-red-400' : 'bg-green-500/10 text-green-400'}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${isOffline ? 'bg-red-500' : 'bg-green-500'}`}></span>
               {isOffline ? "Offline" : "Synced"}
@@ -444,7 +453,12 @@ export default function AppShell({
               </kbd>
             </button>
 
-            <SyncIndicator isOffline={isOffline} syncStatus={syncStatus} socketStatus={socketStatus} />
+            <SyncIndicator
+              isOffline={isOffline}
+              syncStatus={syncStatus}
+              socketStatus={socketStatus}
+              onClick={() => setIsSyncModalOpen(true)}
+            />
 
             {/* Notification Center Bell */}
             <div className="relative">
@@ -488,6 +502,17 @@ export default function AppShell({
               <span className="text-xs text-primary font-bold">{user?.username}</span>
               <span className="text-[9px] text-secondary uppercase font-semibold tracking-wider">{userRole}</span>
             </div>
+
+            {/* Mobile quick logout button */}
+            <button
+              type="button"
+              onClick={onLogout}
+              className="md:hidden w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-error hover:bg-error/10 border border-white/5 transition-all cursor-pointer"
+              title="Logout"
+              aria-label="Logout"
+            >
+              <span className="material-symbols-outlined text-lg">logout</span>
+            </button>
           </div>
         </header>
 
@@ -525,6 +550,13 @@ export default function AppShell({
         products={products}
         onSelectProduct={() => setCurrentView("inventory")}
         onSelectInvoice={() => setCurrentView("saved_invoices")}
+      />
+
+      {/* Sync & Connectivity Status Diagnostics Panel */}
+      <SyncStatusModal
+        isOpen={isSyncModalOpen}
+        onClose={() => setIsSyncModalOpen(false)}
+        socketStatus={socketStatus}
       />
     </div>
   );

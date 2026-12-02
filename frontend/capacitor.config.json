@@ -4,7 +4,15 @@
   "webDir": "dist",
   "server": {
     "androidScheme": "https",
-    "iosScheme": "https"
+    "iosScheme": "capacitor",
+    "cleartext": true,
+    "allowNavigation": [
+      "malaabis-bill.onrender.com",
+      "*.onrender.com",
+      "localhost",
+      "10.0.2.2",
+      "192.168.*"
+    ]
   },
   "ios": {
     "contentInset": "automatic",

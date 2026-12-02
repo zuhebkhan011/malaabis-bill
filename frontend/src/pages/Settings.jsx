@@ -1,9 +1,11 @@
 import React, { useState } from "react";
 import { checkForAppUpdate, CURRENT_APP_VERSION } from "../services/appUpdateService";
+import SyncStatusModal from "../components/sync/SyncStatusModal";
 
 export default function Settings({ onSystemReset, onTriggerUpdate }) {
   const [themeMode, setThemeMode] = useState("dark");
   const [syncInterval, setSyncInterval] = useState("15");
+  const [showSyncModal, setShowSyncModal] = useState(false);
   const [showDevTools, setShowDevTools] = useState(false);
   const [devPassword, setDevPassword] = useState("");
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -107,11 +109,11 @@ export default function Settings({ onSystemReset, onTriggerUpdate }) {
               <option value="300">5 Minutes (Power saving)</option>
             </select>
             <button
-              onClick={handleSyncNow}
+              onClick={() => setShowSyncModal(true)}
               className="w-full py-2.5 rounded-xl bg-primary text-black text-xs font-bold uppercase tracking-wider hover:bg-[#ffe088] transition-all cursor-pointer flex items-center justify-center gap-2"
             >
               <span className="material-symbols-outlined text-sm">sync</span>
-              Sync Database Now
+              Open Sync Diagnostics & Status
             </button>
           </div>
         </div>
@@ -248,6 +250,11 @@ export default function Settings({ onSystemReset, onTriggerUpdate }) {
           </div>
         )}
       </div>
+
+      <SyncStatusModal
+        isOpen={showSyncModal}
+        onClose={() => setShowSyncModal(false)}
+      />
     </div>
   );
 }

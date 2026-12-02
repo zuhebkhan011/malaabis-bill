@@ -4,6 +4,8 @@ import InvoicePreviewModal from "../components/invoice/InvoicePreviewModal";
 import InvoiceTemplate from "../components/invoice/InvoiceTemplate";
 import BarcodeScanner from "../components/barcode/BarcodeScanner";
 import { formatINR } from "../utils/currency";
+import { formatWhatsAppInvoice } from "../utils/pricing";
+import { shareWhatsAppMessage } from "../utils/platformActions";
 
 export default function SavedInvoices({ invoices = [], onDelete, onBack, onEdit }) {
   const [previewInvoice, setPreviewInvoice] = useState(null);
@@ -40,20 +42,11 @@ export default function SavedInvoices({ invoices = [], onDelete, onBack, onEdit 
   };
 
   const handleWhatsApp = (invoice) => {
-    const digitsOnly = String(invoice.customerMobile || "").replace(/\D/g, "");
-    const itemLines = (invoice.items || []).map((it) => `- ${it.quantity} x ${it.name}`).join("\n");
-    const message = [
-      `🛍️ Malaabis Studio Invoice #${invoice.invoiceNumber || "N/A"}`,
-      `👤 Customer: ${invoice.customerName || "Walk-in Customer"}`,
-      `\nItems:\n${itemLines}`,
-      `\nSubtotal: ${formatINR(invoice.subtotal)}`,
-      Number(invoice.discountAmount || 0) > 0 ? `Discount: - ${formatINR(invoice.discountAmount)}` : null,
-      `💰 Grand Total: ${formatINR(invoice.total)}`,
-      `Payment: ${invoice.paymentMethod || "CASH"}`,
-      `\nThank you for shopping with Malaabis Studio! 🌟`,
-    ].filter(Boolean).join("\n");
-    const waUrl = digitsOnly ? `https://wa.me/${digitsOnly}?text=${encodeURIComponent(message)}` : `https://wa.me/?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, "_blank", "noopener,noreferrer");
+    const message = formatWhatsAppInvoice(invoice);
+    shareWhatsAppMessage({
+      mobile: invoice.customerMobile || "",
+      text: message,
+    });
   };
 
   const printInvoice = async () => {

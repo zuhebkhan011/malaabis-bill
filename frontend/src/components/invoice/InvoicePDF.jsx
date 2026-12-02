@@ -1,12 +1,12 @@
 import React, { useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { Capacitor } from "@capacitor/core";
 import Barcode from "react-barcode";
 import { QRCodeSVG } from "react-qr-code";
 import { formatINR } from "../../utils/currency";
+import { calculateBillPricing, formatDiscountLabel } from "../../utils/pricing";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
-import { Filesystem, Directory } from "@capacitor/filesystem";
+import { shareOrSaveFile } from "../../utils/platformActions";
 
 /**
  * InvoicePDF
@@ -31,21 +31,30 @@ const STORE_INFO = {
 function InvoiceDocument({ invoice }) {
   if (!invoice) return null;
 
-  const items = invoice.items || [];
-  const subtotal = Number(invoice.subtotal || 0);
-  const discountAmount = Number(invoice.discountAmount || 0);
-  const total = Number(invoice.total || 0);
   const invoiceDate = new Date(invoice.createdAt || Date.now());
 
-  const totalItemDiscount = Number(
-    invoice.totalItemDiscount !== undefined
-      ? invoice.totalItemDiscount
-      : items.reduce((sum, item) => sum + (Number(item.discountAmount) || 0), 0)
+  // Use shared pricing engine as single source of truth
+  const pricing = calculateBillPricing(
+    invoice.items || [],
+    invoice.discountType || "none",
+    invoice.discountValue || invoice.discountAmount || 0,
+    ""
   );
-  const grossMRP = items.reduce(
-    (sum, item) => sum + (Number(item.mrp || item.originalPrice || item.price || 0) * (Number(item.quantity) || 1)),
-    0
+
+  const items = pricing.items;
+  const mrpTotal = pricing.mrpTotal;
+  const totalItemDiscount = pricing.totalItemDiscount;
+
+  const billDiscountAmount = Number(
+    invoice.discountAmount !== undefined && Number(invoice.discountAmount) > 0
+      ? invoice.discountAmount
+      : pricing.billDiscountAmount
   );
+
+  const calculatedGrandTotal = Math.max(0, mrpTotal - totalItemDiscount - billDiscountAmount);
+  const total = (invoice.total !== undefined && Number(invoice.total) > 0 && Number(invoice.total) <= calculatedGrandTotal)
+    ? Number(invoice.total)
+    : calculatedGrandTotal;
 
   return (
     <div
@@ -245,16 +254,9 @@ function InvoiceDocument({ invoice }) {
 
         {/* Item rows */}
         {items.map((item, idx) => {
-          const qty = Number(item.quantity) || 1;
-          const itemMrp = Number(item.mrp || item.originalPrice || item.price || 0);
-          const effectivePrice = Number(item.customPrice ?? item.price ?? 0);
-          const unitDiscount = Number(
-            item.discountAmount !== undefined
-              ? (item.discountAmount / qty)
-              : Math.max(0, itemMrp - effectivePrice)
-          );
-          const lineTotal = Number(item.lineTotal !== undefined ? item.lineTotal : (effectivePrice * qty));
-          const hasDiscount = unitDiscount > 0;
+          const qty = item.quantity || 1;
+          const hasDiscount = (item.unitDiscount || 0) > 0;
+          const discountText = formatDiscountLabel(item);
 
           return (
             <div
@@ -306,7 +308,7 @@ function InvoiceDocument({ invoice }) {
                 {qty}
               </div>
               <div style={{ textAlign: "right", color: hasDiscount ? "#888" : "#111", textDecoration: hasDiscount ? "line-through" : "none" }}>
-                {formatINR(itemMrp)}
+                {formatINR(item.mrp)}
               </div>
               <div
                 style={{
@@ -315,7 +317,7 @@ function InvoiceDocument({ invoice }) {
                   fontWeight: hasDiscount ? "600" : "normal",
                 }}
               >
-                {hasDiscount ? `−${formatINR(unitDiscount * qty)}` : "—"}
+                {discountText}
               </div>
               <div
                 style={{
@@ -325,7 +327,7 @@ function InvoiceDocument({ invoice }) {
                   color: "#111",
                 }}
               >
-                {formatINR(lineTotal)}
+                {formatINR(item.lineTotal)}
               </div>
             </div>
           );
@@ -358,8 +360,8 @@ function InvoiceDocument({ invoice }) {
               color: "#555",
             }}
           >
-            <span>Subtotal (MRP)</span>
-            <span style={{ fontWeight: "600" }}>{formatINR(grossMRP > 0 ? grossMRP : subtotal)}</span>
+            <span>MRP Total</span>
+            <span style={{ fontWeight: "600" }}>{formatINR(mrpTotal)}</span>
           </div>
 
           {totalItemDiscount > 0 && (
@@ -372,14 +374,14 @@ function InvoiceDocument({ invoice }) {
                 color: "#16a34a",
               }}
             >
-              <span>Item Discounts</span>
+              <span>Item Discount</span>
               <span style={{ fontWeight: "600" }}>
                 − {formatINR(totalItemDiscount)}
               </span>
             </div>
           )}
 
-          {discountAmount > 0 && (
+          {billDiscountAmount > 0 && (
             <div
               style={{
                 display: "flex",
@@ -391,7 +393,7 @@ function InvoiceDocument({ invoice }) {
             >
               <span>Bill Discount</span>
               <span style={{ fontWeight: "600" }}>
-                − {formatINR(discountAmount)}
+                − {formatINR(billDiscountAmount)}
               </span>
             </div>
           )}
@@ -418,7 +420,7 @@ function InvoiceDocument({ invoice }) {
                 color: "#111",
               }}
             >
-              Grand Total
+              GRAND TOTAL
             </span>
             <span
               style={{
@@ -632,25 +634,16 @@ export async function generateInvoicePDF(invoice) {
     }
 
     const fileName = `Malaabis-Invoice-${invoice.invoiceNumber || Date.now()}.pdf`;
-    
-    if (Capacitor.isNativePlatform()) {
-      const base64Data = pdf.output("datauristring").split(",")[1];
 
-      const writeResult = await Filesystem.writeFile({
-        path: fileName,
-        data: base64Data,
-        directory: Directory.Cache,
-      });
-
-      await Share.share({
-        title: "Share Invoice PDF",
-        text: `Malaabis Studio Invoice #${invoice.invoiceNumber || ""}`,
-        url: writeResult.uri,
-        dialogTitle: "Share or Save Invoice",
-      });
-    } else {
-      pdf.save(fileName);
-    }
+    await shareOrSaveFile({
+      fileName,
+      base64Data: pdf.output("datauristring"),
+      blob: pdf.output("blob"),
+      mimeType: "application/pdf",
+      title: "Share Invoice PDF",
+      text: `Malaabis Studio Invoice #${invoice.invoiceNumber || ""}`,
+      dialogTitle: "Share or Save Invoice",
+    });
   } finally {
     root.unmount();
     document.body.removeChild(container);

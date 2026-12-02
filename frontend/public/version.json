@@ -1,13 +1,13 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minimumSupportedVersion": "1.0.0",
   "updateRequired": false,
   "releaseNotes": [
-    "Complete dress size tracking across inventory, cart, and invoices",
-    "Transparent item-level discount breakdown per dress",
-    "Crash fixes and stability hardening across all devices",
-    "High-speed barcode & QR code camera scanner resilience",
-    "Independent invoice uniqueness guarantee and auto-reset"
+    "Bulk A4 barcode sticker sheet printing with multi-select in Catalog",
+    "Sticker presets (24-up, 40-up, 12-up) and custom grid dimensions",
+    "Partial sheet reuse with start-from-position offset",
+    "High-definition A4 PDF download and direct print without price on labels",
+    "Full offline support and size variant auto-expansion"
   ],
-  "buildTime": "2026-10-14T08:30:00Z"
+  "buildTime": "2026-11-13T17:30:00Z"
 }

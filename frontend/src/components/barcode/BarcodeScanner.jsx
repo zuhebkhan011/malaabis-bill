@@ -146,9 +146,12 @@ export default function BarcodeScanner({ open, onClose, onDetected }) {
             return;
           }
 
-          // Ensure iOS WKWebView plays video inline without forcing fullscreen
+          // Ensure iOS WKWebView plays video inline & muted without forcing fullscreen
           const videoEl = targetElement.querySelector("video");
           if (videoEl) {
+            videoEl.muted = true;
+            videoEl.setAttribute("muted", "true");
+            videoEl.setAttribute("autoplay", "true");
             videoEl.setAttribute("playsinline", "true");
             videoEl.setAttribute("webkit-playsinline", "true");
             videoEl.play().catch(() => {});
@@ -297,7 +300,7 @@ export default function BarcodeScanner({ open, onClose, onDetected }) {
             </div>
 
             <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.24em] text-white/55">
-              <span>{supportsCamera ? "Camera ready on Android Chrome" : "Camera not supported on this device"}</span>
+              <span>{supportsCamera ? "Camera ready" : "Camera not supported on this device"}</span>
               <span>Fast scan mode</span>
             </div>
           </div>

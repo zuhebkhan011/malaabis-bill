@@ -133,6 +133,44 @@ async function runNewBillStabilityTests() {
     assert.strictEqual(runFilter([{ name: "Embroidered Gown" }], "saree").length, 0);
   });
 
+  // TEST 8: Malaabis Studio printed receipt discount cut reproduction (user invoice scenario)
+  test("TEST 8: User invoice scenario - Helis green (13200-3300), Khudabaksh (13200-3300), Brown (12400-3100)", () => {
+    const receiptItems = [
+      { name: "Helis green", mrp: 13200, discount: 3300, discountType: "fixed", quantity: 1, size: "Free Size" },
+      { name: "Khudabaksh", mrp: 13200, discount: 3300, discountType: "fixed", quantity: 1, size: "Free Size" },
+      { name: "Brown", mrp: 12400, discount: 3100, discountType: "fixed", quantity: 1, size: "Free Size" }
+    ];
+
+    const res = calculateBillPricing(receiptItems, "NONE", "", "");
+    assert.strictEqual(res.grossSubtotal, 38800, "Subtotal (MRP) must be 38,800");
+    assert.strictEqual(res.totalItemDiscount, 9700, "Item Discounts sum must be 9,700");
+    assert.strictEqual(res.grandTotal, 29100, "Grand total must be 38,800 - 9,700 = 29,100");
+
+    assert.strictEqual(res.items[0].finalUnitPrice, 9900, "Helis green final price must be 9,900");
+    assert.strictEqual(res.items[0].lineTotal, 9900, "Helis green line total must be 9,900");
+
+    assert.strictEqual(res.items[1].finalUnitPrice, 9900, "Khudabaksh final price must be 9,900");
+    assert.strictEqual(res.items[1].lineTotal, 9900, "Khudabaksh line total must be 9,900");
+
+    assert.strictEqual(res.items[2].finalUnitPrice, 9300, "Brown final price must be 9,300");
+    assert.strictEqual(res.items[2].lineTotal, 9300, "Brown line total must be 9,300");
+  });
+
+  // TEST 9: Server-side validation rejects price below cost and discount below cost
+  test("TEST 9: Server-side enforcement rejects price below cost and discount below cost", async () => {
+    const { validateItemPriceAndDiscount } = await import("../../frontend/src/utils/pricing.js");
+
+    // Price below cost rejection
+    const priceBelowCost = validateItemPriceAndDiscount({ mrp: 400, cost: 500 });
+    assert.strictEqual(priceBelowCost.isValid, false);
+    assert.ok(priceBelowCost.priceError.includes("Cannot be below cost"));
+
+    // Discount bringing price below cost rejection
+    const discBelowCost = validateItemPriceAndDiscount({ mrp: 1000, cost: 800, discountType: "flat", discountValue: 300 });
+    assert.strictEqual(discBelowCost.isValid, false);
+    assert.ok(discBelowCost.discountError.includes("below cost"));
+  });
+
   console.log("==========================================================");
   console.log(`RESULTS: ${passed} PASSED, ${failed} FAILED`);
   console.log("==========================================================");

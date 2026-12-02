@@ -1,7 +1,9 @@
-import { API_BASE_URL } from "./apiConfig";
+import { getApiBaseUrl } from "./apiConfig";
+import { authFetch } from "./authService";
 
 async function requestJson(path) {
-  const response = await fetch(`${API_BASE_URL}${path}`);
+  const baseUrl = getApiBaseUrl();
+  const response = await authFetch(`${baseUrl}${path}`);
   const payload = await response.json().catch(() => null);
 
   if (!response.ok) {

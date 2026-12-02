@@ -1,4 +1,5 @@
-import { API_BASE_URL } from "./apiConfig";
+import { getApiBaseUrl } from "./apiConfig";
+import { authFetch } from "./authService";
 
 export const aiAssistantService = {
   /**
@@ -6,7 +7,8 @@ export const aiAssistantService = {
    * @param {string} message 
    */
   async askAIAssistant(message) {
-    const response = await fetch(`${API_BASE_URL}/ai-assistant/chat`, {
+    const baseUrl = getApiBaseUrl();
+    const response = await authFetch(`${baseUrl}/ai-assistant/chat`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -77,7 +77,7 @@ Before setting up deployment, choose between the two signing architectures:
 ## 4. Complete Step-by-Step Implementation: Method 1 (Free Personal Sideloading)
 
 ### Step 1: Create the GitHub Actions Workflow File
-Create the file `.github/workflows/build-ios.yml` in your repository:
+Create the file `.github/workflows/ios-build.yml` in your repository:
 
 ```yaml
 name: Build iOS IPA

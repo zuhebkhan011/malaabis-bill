@@ -2,10 +2,9 @@ import React from "react";
 import { Capacitor } from "@capacitor/core";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
-import { Filesystem, Directory } from "@capacitor/filesystem";
-import { Share } from "@capacitor/share";
 import { createRoot } from "react-dom/client";
 import InvoiceTemplate from "../components/invoice/InvoiceTemplate";
+import { shareOrSaveFile } from "../utils/platformActions";
 
 /**
  * InvoicePDFService
@@ -180,62 +179,15 @@ export const InvoicePDFService = {
 
     const pdf = await this._createPDFDocument(invoice, paperSize);
 
-    if (Capacitor.isNativePlatform()) {
-      const base64Data = pdf.output("datauristring").split(",")[1];
-      const writeResult = await Filesystem.writeFile({
-        path: fileName,
-        data: base64Data,
-        directory: Directory.Cache,
-      });
-
-      try {
-        await Share.share({
-          title: "Share Invoice PDF",
-          text: `Malaabis Studio Invoice #${invoice.invoiceNumber || ""}`,
-          url: writeResult.uri,
-          dialogTitle: "Share or Save Invoice",
-        });
-      } catch (shareErr) {
-        if (navigator.share) {
-          try {
-            const blob = pdf.output("blob");
-            const file = new File([blob], fileName, { type: "application/pdf" });
-            if (navigator.canShare && navigator.canShare({ files: [file] })) {
-              await navigator.share({
-                title: "Share Invoice PDF",
-                text: `Malaabis Studio Invoice #${invoice.invoiceNumber || ""}`,
-                files: [file],
-              });
-            } else {
-              await navigator.share({
-                title: "Share Invoice PDF",
-                text: `Malaabis Studio Invoice #${invoice.invoiceNumber || ""}`,
-                url: writeResult.uri,
-              });
-            }
-          } catch (e) {
-            if (e.name !== "AbortError") {
-              console.warn("Native share error:", e);
-            }
-          }
-        }
-      }
-    } else {
-      const blob = pdf.output("blob");
-      const blobUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-
-      setTimeout(() => {
-        if (document.body.contains(link)) {
-          document.body.removeChild(link);
-        }
-        window.URL.revokeObjectURL(blobUrl);
-      }, 250);
-    }
+    await shareOrSaveFile({
+      fileName,
+      base64Data: pdf.output("datauristring"),
+      blob: pdf.output("blob"),
+      mimeType: "application/pdf",
+      title: "Share Invoice PDF",
+      text: `Malaabis Studio Invoice #${invoice.invoiceNumber || ""}`,
+      dialogTitle: "Share or Save Invoice",
+    });
 
     return fileName;
   },

@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import BarcodePrintPreview from "../components/barcode/BarcodePrintPreview";
+import BarcodeSheetModal from "../components/barcode/BarcodeSheetModal";
 import { formatINR } from "../utils/currency";
 import { getProductImageUrl } from "../utils/imageUrl";
 import ProductImage from "../components/ProductImage";
@@ -16,6 +17,10 @@ export default function Inventory({
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [barcodePreviewProduct, setBarcodePreviewProduct] = useState(null);
   const [activeIndexes, setActiveIndexes] = useState({});
+
+  // Multi-select for bulk barcode printing
+  const [selectedProductIds, setSelectedProductIds] = useState([]);
+  const [isBarcodeSheetOpen, setIsBarcodeSheetOpen] = useState(false);
 
   const [settings, setSettings] = useState(() => {
     // Load from localStorage as instant default
@@ -172,6 +177,36 @@ export default function Inventory({
     return matchesSearch && matchesCategory;
   });
 
+  // Multi-select helper functions
+  const handleToggleSelectProduct = (id) => {
+    setSelectedProductIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const areAllFilteredSelected =
+    filteredProducts.length > 0 &&
+    filteredProducts.every((p) => selectedProductIds.includes(p._id));
+
+  const handleToggleSelectAllFiltered = () => {
+    if (areAllFilteredSelected) {
+      const filteredIds = new Set(filteredProducts.map((p) => p._id));
+      setSelectedProductIds((prev) => prev.filter((id) => !filteredIds.has(id)));
+    } else {
+      const filteredIds = filteredProducts.map((p) => p._id);
+      setSelectedProductIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  };
+
+  const handleClearSelection = () => {
+    setSelectedProductIds([]);
+  };
+
+  const selectedProducts = useMemo(() => {
+    const idSet = new Set(selectedProductIds);
+    return products.filter((p) => idSet.has(p._id));
+  }, [products, selectedProductIds]);
+
   return (
     <div className="space-y-8 animate-fade-in relative pb-20">
       {/* Header section */}
@@ -270,6 +305,42 @@ export default function Inventory({
         </div>
       </div>
 
+      {/* Multi-Select Toolbar & Selection Status */}
+      <div className="flex items-center justify-between gap-3 bg-[#161616] p-3 sm:px-4 sm:py-3 rounded-2xl border border-white/5 flex-wrap">
+        <label className="flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-on-surface select-none">
+          <input
+            type="checkbox"
+            checked={areAllFilteredSelected}
+            onChange={handleToggleSelectAllFiltered}
+            className="w-4 h-4 rounded text-primary focus:ring-primary/40 bg-surface-container border-[#4d4635] cursor-pointer"
+          />
+          <span>Select all filtered ({filteredProducts.length})</span>
+        </label>
+
+        {selectedProductIds.length > 0 && (
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs text-secondary font-medium">
+              <strong className="text-primary font-bold">{selectedProductIds.length}</strong> selected
+            </span>
+            <button
+              type="button"
+              onClick={handleClearSelection}
+              className="text-[11px] text-outline hover:text-white uppercase tracking-wider font-semibold px-2 py-1 rounded bg-white/5 hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBarcodeSheetOpen(true)}
+              className="px-3.5 py-1.5 rounded-xl bg-primary text-black text-xs font-bold uppercase tracking-wider hover:bg-[#ffe088] transition-all flex items-center gap-1.5 cursor-pointer shadow-md"
+            >
+              <span className="material-symbols-outlined text-sm">print</span>
+              Print Barcodes
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Product Grid */}
       {filteredProducts.length === 0 ? (
         <div className="text-center py-20 text-secondary border border-dashed border-[#4d4635]/20 rounded-2xl bg-[#121212]">
@@ -281,14 +352,32 @@ export default function Inventory({
           {filteredProducts.map((product) => {
             const isLowStock = product.stock <= 5 && product.stock > 0;
             const isOutOfStock = product.stock === 0;
+            const isSelected = selectedProductIds.includes(product._id);
 
             return (
               <div
                 key={product._id}
-                className="bg-[#121212] rounded-[24px] overflow-hidden flex flex-col relative group border border-[#4d4635]/10 hover:border-primary/20 transition-all duration-300"
+                className={`bg-[#121212] rounded-[24px] overflow-hidden flex flex-col relative group transition-all duration-300 ${
+                  isSelected
+                    ? "border-2 border-primary shadow-[0_0_20px_rgba(212,175,55,0.2)]"
+                    : "border border-[#4d4635]/10 hover:border-primary/20"
+                }`}
               >
-                {/* Stock Label Status */}
-                <div className="absolute top-4 left-4 z-10 flex gap-2">
+                {/* Checkbox & Stock Label Status */}
+                <div className="absolute top-4 left-4 z-20 flex items-center gap-2">
+                  <label
+                    className="w-7 h-7 rounded-xl bg-black/70 backdrop-blur-md border border-white/20 hover:border-primary/60 flex items-center justify-center cursor-pointer transition-all shadow-md active:scale-95"
+                    title="Select for barcode printing"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => handleToggleSelectProduct(product._id)}
+                      className="w-4 h-4 rounded text-primary focus:ring-primary/40 bg-black border-[#4d4635] cursor-pointer"
+                    />
+                  </label>
+
                   {isOutOfStock ? (
                     <span className="bg-black/60 text-error px-3 py-1 rounded-full text-[9px] font-bold tracking-wider uppercase backdrop-blur-md border border-error/30">
                       OUT OF STOCK
@@ -789,10 +878,55 @@ export default function Inventory({
         </div>
       )}
 
+      {/* Sticky Bottom Action Bar for Bulk Selection */}
+      {selectedProductIds.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161616]/95 backdrop-blur-md border border-primary/40 shadow-2xl rounded-2xl px-4 sm:px-6 py-3 flex items-center justify-between gap-3 sm:gap-6 max-w-lg w-[92%] animate-fade-in">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-primary/20 text-primary flex items-center justify-center font-bold text-xs">
+              {selectedProductIds.length}
+            </div>
+            <div>
+              <p className="text-xs font-bold text-on-surface">
+                {selectedProductIds.length} {selectedProductIds.length === 1 ? "Product" : "Products"} Selected
+              </p>
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                className="text-[10px] text-outline hover:text-white uppercase tracking-wider font-semibold cursor-pointer underline"
+              >
+                Clear Selection
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsBarcodeSheetOpen(true)}
+            className="px-5 py-2.5 rounded-xl bg-primary text-black text-xs font-bold uppercase tracking-wider hover:bg-[#ffe088] transition-all flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(212,175,55,0.25)] active:scale-95"
+          >
+            <span className="material-symbols-outlined text-base">print</span>
+            Print Barcodes
+          </button>
+        </div>
+      )}
+
+      {/* Single Barcode Preview Modal */}
       <BarcodePrintPreview
         product={barcodePreviewProduct}
         onClose={() => setBarcodePreviewProduct(null)}
       />
+
+      {/* Bulk A4 Barcode Sheet Modal */}
+      {isBarcodeSheetOpen && (
+        <BarcodeSheetModal
+          products={selectedProducts}
+          onClose={() => setIsBarcodeSheetOpen(false)}
+          onPrintSuccess={() => {
+            setSelectedProductIds([]);
+            setIsBarcodeSheetOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

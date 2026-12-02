@@ -19,9 +19,17 @@ import { formatINR } from "./utils/currency";
 import * as offline from "./services/offlineService";
 import { io } from "socket.io-client";
 import { Capacitor } from "@capacitor/core";
-import { API_BASE_URL } from "./services/apiConfig";
+import { API_BASE_URL, getApiBaseUrl } from "./services/apiConfig";
 import AppUpdateModal from "./components/update/AppUpdateModal";
 import { checkForAppUpdate } from "./services/appUpdateService";
+import {
+  clearAuthSession,
+  getAuthToken,
+  getStoredUser,
+  isJwtExpired,
+  logoutRequest,
+  verifySessionWithBackend,
+} from "./services/authService";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -30,7 +38,14 @@ import { checkForAppUpdate } from "./services/appUpdateService";
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 function App() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => {
+    const token = getAuthToken();
+    const storedUser = getStoredUser();
+    if (token && storedUser && !isJwtExpired(token)) {
+      return storedUser;
+    }
+    return null;
+  });
   const [currentView, setCurrentView] = useState("dashboard");
   const [products, setProducts] = useState([]);
   const [isOffline, setIsOffline] = useState(false);
@@ -43,6 +58,54 @@ function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [updateInfo, setUpdateInfo] = useState(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [activeApiUrl, setActiveApiUrl] = useState(() => getApiBaseUrl());
+
+  useEffect(() => {
+    const handleUrlChange = (e) => {
+      const newUrl = e.detail || getApiBaseUrl();
+      setActiveApiUrl(newUrl);
+    };
+    window.addEventListener("malaabis_api_url_changed", handleUrlChange);
+    return () => window.removeEventListener("malaabis_api_url_changed", handleUrlChange);
+  }, []);
+
+  // Verify existing session with backend & auto-redirect to Login on 401
+  useEffect(() => {
+    let active = true;
+
+    const handleUnauthorized = () => {
+      clearAuthSession();
+      if (active) {
+        setUser(null);
+        setCurrentView("dashboard");
+      }
+    };
+
+    window.addEventListener("malaabis_auth_unauthorized", handleUnauthorized);
+
+    (async () => {
+      const token = getAuthToken();
+      if (token && isJwtExpired(token)) {
+        handleUnauthorized();
+        return;
+      }
+
+      const result = await verifySessionWithBackend();
+      if (!active) return;
+
+      if (result.authenticated && result.user) {
+        setUser(result.user);
+      } else if (result.reason === "unauthorized") {
+        handleUnauthorized();
+      }
+      // If reason is network_error and local token is unexpired, allow offline POS mode
+    })();
+
+    return () => {
+      active = false;
+      window.removeEventListener("malaabis_auth_unauthorized", handleUnauthorized);
+    };
+  }, [activeApiUrl]);
 
   const fetchProducts = async () => {
     try {
@@ -138,8 +201,9 @@ function App() {
     }
   }, [user]);
 
-  // Central Auto-Update check on launch & foreground resume
+  // Central Auto-Update check on launch & foreground resume (only when authenticated)
   useEffect(() => {
+    if (!user) return;
     let isMounted = true;
 
     const performUpdateCheck = async (force = false) => {
@@ -177,7 +241,7 @@ function App() {
       document.removeEventListener("visibilitychange", handleForegroundCheck);
       window.removeEventListener("focus", handleForegroundCheck);
     };
-  }, []);
+  }, [user]);
 
   // Real-time Live Sync Socket.IO integration
   useEffect(() => {
@@ -186,12 +250,15 @@ function App() {
       return;
     }
 
-    const backendUrl = API_BASE_URL;
+    const token = getAuthToken();
+    const backendUrl = activeApiUrl || getApiBaseUrl();
     console.log("Connecting to live sync socket at:", backendUrl);
     setSocketStatus("connecting");
 
     const socket = io(backendUrl, {
       transports: ["websocket", "polling"],
+      withCredentials: true,
+      auth: token ? { token } : undefined,
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -353,10 +420,11 @@ function App() {
     return () => {
       socket.disconnect();
     };
-  }, [user]);
+  }, [user, activeApiUrl]);
 
-  // Connectivity + background sync
+  // Connectivity + background sync (only when authenticated)
   useEffect(() => {
+    if (!user) return;
     let timer = null;
     const runSync = async () => {
       setSyncStatus("syncing");
@@ -381,7 +449,7 @@ function App() {
       window.removeEventListener("offline", onOffline);
       if (timer) clearInterval(timer);
     };
-  }, []);
+  }, [user]);
 
   // ─── Product Handlers ───────────────────────────────────────────────────────
 
@@ -570,7 +638,14 @@ function App() {
   };
 
   const handleLogin = (staffUser) => setUser(staffUser);
-  const handleLogout = () => { setUser(null); setCurrentView("dashboard"); };
+  const handleLogout = async () => {
+    await logoutRequest();
+    setUser(null);
+    setProducts([]);
+    setRecentBills([]);
+    setSavedInvoices([]);
+    setCurrentView("dashboard");
+  };
 
   if (!user) return <Login onLogin={handleLogin} />;
 

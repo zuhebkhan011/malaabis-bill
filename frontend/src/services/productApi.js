@@ -1,7 +1,9 @@
-import { API_BASE_URL } from "./apiConfig";
+import { API_BASE_URL, getApiBaseUrl } from "./apiConfig";
+import { authFetch } from "./authService";
 
 async function requestJson(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const baseUrl = getApiBaseUrl();
+  const response = await authFetch(`${baseUrl}${path}`, {
     headers: {
       "Content-Type": "application/json",
       ...(options.headers || {}),
@@ -72,4 +74,4 @@ export async function saveSettings(settingsData) {
   });
 }
 
-export { API_BASE_URL };
+export { API_BASE_URL, getApiBaseUrl };

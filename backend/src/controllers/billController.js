@@ -8,6 +8,84 @@ const buildInvoiceNumber = () => {
   return `MS-${timestamp}-${randomSuffix}`;
 };
 
+const parsePos = (val) => (val !== undefined && val !== null && !isNaN(Number(val)) && Number(val) > 0 ? Number(val) : null);
+
+const normalizeLinePricing = (item, baseProduct = null) => {
+  const quantity = Math.max(1, Number(item.quantity || item.qty || 1));
+  const mrp = parsePos(item.mrp) ??
+              parsePos(baseProduct?.mrp) ??
+              parsePos(item.originalPrice) ??
+              parsePos(baseProduct?.price) ??
+              parsePos(item.price) ??
+              (Number(item.mrp ?? item.price ?? 0) || 0);
+
+  const cost = parsePos(item.cost) ??
+               parsePos(baseProduct?.purchasePrice) ??
+               parsePos(baseProduct?.cost) ??
+               0;
+
+  // Server-side enforcement: selling price must never be below product cost
+  if (cost > 0 && mrp > 0 && mrp < cost) {
+    throw new Error(`Selling price for "${item.name || baseProduct?.name || 'Item'}" (₹${mrp}) cannot be below product cost (₹${cost}).`);
+  }
+
+  const rawType = String(item.discountType || baseProduct?.discountType || "none").toLowerCase();
+  const discountType = ["flat", "fixed"].includes(rawType)
+    ? "flat"
+    : ["percent", "percentage"].includes(rawType)
+    ? "percent"
+    : "none";
+
+  const rawVal = Number(item.discountValue ?? (discountType === "percent" ? (baseProduct?.discount || 0) : 0));
+  if (discountType === "percent" && (rawVal < 0 || rawVal > 100)) {
+    throw new Error(`Discount percentage for "${item.name || baseProduct?.name || 'Item'}" must be between 0% and 100%.`);
+  }
+
+  const explicitDiscountAmount = Number(item.unitDiscount ?? item.discountAmount ?? item.discount ?? 0);
+
+  let unitDiscount = 0;
+  if (discountType === "percent") {
+    const cappedPercent = Math.min(100, Math.max(0, rawVal));
+    unitDiscount = Math.round((mrp * cappedPercent) / 100);
+  } else if (discountType === "flat") {
+    unitDiscount = rawVal > 0 ? Math.min(rawVal, mrp) : Math.min(explicitDiscountAmount, mrp);
+  } else if (explicitDiscountAmount > 0) {
+    unitDiscount = Math.min(explicitDiscountAmount, mrp);
+  } else {
+    // If explicit custom price or finalUnitPrice was lower than MRP
+    const suppliedPrice = Number(item.finalUnitPrice ?? item.customPrice ?? item.price ?? mrp);
+    if (suppliedPrice < mrp && suppliedPrice >= 0) {
+      unitDiscount = mrp - suppliedPrice;
+    }
+  }
+
+  unitDiscount = Math.max(0, Math.min(mrp, unitDiscount));
+  const finalUnitPrice = Math.max(0, mrp - unitDiscount);
+
+  // Server-side enforcement: final unit price after discount must not fall below cost
+  if (cost > 0 && mrp > 0 && finalUnitPrice < cost) {
+    throw new Error(`Final price for "${item.name || baseProduct?.name || 'Item'}" (₹${finalUnitPrice}) cannot be below product cost (₹${cost}) after discount.`);
+  }
+
+  const lineTotal = finalUnitPrice * quantity;
+  const lineDiscount = unitDiscount * quantity;
+
+  return {
+    quantity,
+    mrp,
+    cost,
+    unitDiscount,
+    discountType: unitDiscount > 0 ? (discountType !== "none" ? discountType : "flat") : "none",
+    discountValue: rawVal > 0 ? rawVal : unitDiscount,
+    discountAmount: unitDiscount,
+    unitDiscount,
+    discount: unitDiscount,
+    lineDiscount,
+    finalUnitPrice,
+    lineTotal,
+  };
+};
+
 const createBill = async (req, res) => {
   const stockChanges = [];
   const createdDraftProducts = [];
@@ -81,46 +159,53 @@ const createBill = async (req, res) => {
           }
         }
 
+        const pricing = normalizeLinePricing(item);
         normalizedItems.push({
           product: linkedProductId,
           name: item.name,
           sku: skuStr,
           barcode: item.barcode || "",
           size: item.size || "Free Size",
-          quantity: item.quantity,
-          mrp: Number(item.mrp || item.originalPrice || item.price || 0),
+          quantity: pricing.quantity,
+          mrp: pricing.mrp,
           cost: Number(item.cost || 0),
-          originalPrice: Number(item.originalPrice || item.mrp || item.price || 0),
-          price: Number(item.price),
-          discountType: item.discountType || (Number(item.discountAmount || item.discount || 0) > 0 ? "fixed" : "none"),
-          discountValue: Number(item.discountValue || item.discount || 0),
-          discountAmount: Number(item.discountAmount || item.discount || 0),
-          discount: Number(item.discount || item.discountAmount || 0),
+          originalPrice: pricing.mrp,
+          price: pricing.finalUnitPrice,
+          finalUnitPrice: pricing.finalUnitPrice,
+          discountType: pricing.discountType,
+          discountValue: pricing.discountValue,
+          discountAmount: pricing.discountAmount,
+          unitDiscount: pricing.unitDiscount,
+          discount: pricing.discount,
           isManual: true,
           notes: item.notes || "",
-          lineTotal: Number(item.lineTotal || (item.price * item.quantity)),
+          lineTotal: pricing.lineTotal,
         });
       } else {
         // Catalog product item
         const product = productMap.get(item.product?.toString());
 
         if (!product) {
+          const pricing = normalizeLinePricing(item);
           normalizedItems.push({
             name: item.name || "Dress Item",
             sku: item.sku || "",
             barcode: item.barcode || "",
             size: item.size || "Free Size",
-            quantity: item.quantity || 1,
-            mrp: Number(item.mrp || item.originalPrice || item.price || 0),
+            quantity: pricing.quantity,
+            mrp: pricing.mrp,
             cost: Number(item.cost || 0),
-            originalPrice: Number(item.originalPrice || item.mrp || item.price || 0),
-            price: Number(item.price || 0),
-            discountType: item.discountType || "none",
-            discountValue: Number(item.discountValue || 0),
-            discountAmount: Number(item.discountAmount || 0),
+            originalPrice: pricing.mrp,
+            price: pricing.finalUnitPrice,
+            finalUnitPrice: pricing.finalUnitPrice,
+            discountType: pricing.discountType,
+            discountValue: pricing.discountValue,
+            discountAmount: pricing.discountAmount,
+            unitDiscount: pricing.unitDiscount,
+            discount: pricing.discount,
             isManual: true,
             notes: item.notes || "",
-            lineTotal: Number(item.lineTotal || (Number(item.price || 0) * Number(item.quantity || 1))),
+            lineTotal: pricing.lineTotal,
           });
           continue;
         }
@@ -135,7 +220,7 @@ const createBill = async (req, res) => {
           nextStock: product.stock - item.quantity
         });
 
-        const itemDisc = Number(item.discountAmount || item.discount || 0);
+        const pricing = normalizeLinePricing(item, product);
 
         normalizedItems.push({
           product: product._id,
@@ -143,18 +228,20 @@ const createBill = async (req, res) => {
           sku: item.sku || product.sku,
           barcode: item.barcode || product.barcode || "",
           size: item.size || product.size || "Free Size",
-          quantity: item.quantity,
-          mrp: Number(item.mrp || product.mrp || item.originalPrice || item.price || 0),
+          quantity: pricing.quantity,
+          mrp: pricing.mrp,
           cost: Number(item.cost || product.purchasePrice || product.cost || 0),
-          originalPrice: Number(item.originalPrice || item.mrp || product.mrp || item.price || 0),
-          price: Number(item.price),
-          discountType: item.discountType || product.discountType || (itemDisc > 0 ? "fixed" : "none"),
-          discountValue: Number(item.discountValue ?? (product.discount || itemDisc)),
-          discountAmount: itemDisc,
-          discount: itemDisc,
+          originalPrice: pricing.mrp,
+          price: pricing.finalUnitPrice,
+          finalUnitPrice: pricing.finalUnitPrice,
+          discountType: pricing.discountType,
+          discountValue: pricing.discountValue,
+          discountAmount: pricing.discountAmount,
+          unitDiscount: pricing.unitDiscount,
+          discount: pricing.discount,
           isManual: false,
           notes: item.notes || "",
-          lineTotal: Number(item.lineTotal || (item.price * item.quantity)),
+          lineTotal: pricing.lineTotal,
         });
       }
     }
@@ -177,16 +264,39 @@ const createBill = async (req, res) => {
       }
     }
 
-    const calculatedItemDiscount = normalizedItems.reduce(
-      (sum, it) => sum + (Number(it.discountAmount) || 0),
+    const grossMrpTotal = normalizedItems.reduce(
+      (sum, it) => sum + (Number(it.mrp || 0) * Number(it.quantity || 1)),
       0
     );
 
+    const calculatedItemDiscount = normalizedItems.reduce(
+      (sum, it) => sum + ((Number(it.discountAmount) || 0) * (Number(it.quantity) || 1)),
+      0
+    );
+
+    const subtotalAfterItemDiscount = Math.max(0, grossMrpTotal - calculatedItemDiscount);
+
     const normalizedPaymentMethod = (paymentMethod || "CASH").toUpperCase();
-    const resolvedSubtotal = Number(subtotal ?? req.body.subtotalMrp ?? req.body.total ?? req.body.grandTotal ?? 0);
-    const resolvedTotal = Number(total ?? req.body.grandTotal ?? resolvedSubtotal);
-    const resolvedMobile = customerMobile || req.body.customerPhone || "";
+    const resolvedSubtotal = Number(subtotal ?? req.body.subtotalMrp ?? grossMrpTotal);
     const normalizedDiscountType = String(discountType || "none").toLowerCase();
+    const billDiscountVal = Number(discountValue || 0);
+
+    let billDiscountAmt = Number(discountAmount || 0);
+    if (billDiscountAmt === 0 && billDiscountVal > 0) {
+      if (normalizedDiscountType === "percent" || normalizedDiscountType === "percentage") {
+        billDiscountAmt = Math.round((subtotalAfterItemDiscount * Math.min(100, billDiscountVal)) / 100);
+      } else if (normalizedDiscountType === "flat" || normalizedDiscountType === "fixed") {
+        billDiscountAmt = Math.min(subtotalAfterItemDiscount, billDiscountVal);
+      }
+    }
+
+    // Ensure grand total correctly accounts for item discounts and bill discount
+    const computedTotal = Math.max(0, grossMrpTotal - calculatedItemDiscount - billDiscountAmt);
+    const resolvedTotal = total !== undefined && Number(total) < grossMrpTotal && Number(total) > 0
+      ? Number(total)
+      : computedTotal;
+
+    const resolvedMobile = customerMobile || req.body.customerPhone || "";
 
     const savedBill = await Bill.create({
       invoiceNumber: buildInvoiceNumber(),
@@ -194,12 +304,13 @@ const createBill = async (req, res) => {
       customerName,
       customerMobile: resolvedMobile,
       items: normalizedItems,
+      mrpTotal: grossMrpTotal,
       subtotal: resolvedSubtotal,
       gstRate: Number(gstRate || 0),
       gstAmount: Number(gstAmount || 0),
       discountType: normalizedDiscountType,
-      discountValue: Number(discountValue || 0),
-      discountAmount: Number(discountAmount || 0),
+      discountValue: billDiscountVal,
+      discountAmount: billDiscountAmt,
       totalItemDiscount: Number(req.body.totalItemDiscount ?? calculatedItemDiscount),
       total: resolvedTotal,
       paymentMethod: normalizedPaymentMethod,
@@ -215,6 +326,7 @@ const createBill = async (req, res) => {
 
     res.status(201).json(savedBill);
   } catch (error) {
+    console.error(`[Checkout Failed] Bill ID/ClientId: ${req.body.clientId || req.body._id || 'unknown'} - Reason: ${error.message}`);
     // Rollback stock updates on failure (in parallel)
     if (stockChanges.length) {
       await Promise.all(stockChanges.map(async (change) => {
@@ -312,23 +424,27 @@ const updateBill = async (req, res) => {
           }
         }
 
+        const pricing = normalizeLinePricing(item);
         normalizedItems.push({
           product: linkedProductId || undefined,
           name: item.name,
           sku: skuStr,
           barcode: item.barcode || "",
           size: item.size || "Free Size",
-          quantity: item.quantity,
-          mrp: Number(item.mrp || item.originalPrice || item.price || 0),
+          quantity: pricing.quantity,
+          mrp: pricing.mrp,
           cost: Number(item.cost || 0),
-          originalPrice: Number(item.originalPrice || item.mrp || item.price || 0),
-          price: Number(item.price),
-          discountType: item.discountType || "none",
-          discountValue: Number(item.discountValue || 0),
-          discountAmount: Number(item.discountAmount || 0),
+          originalPrice: pricing.mrp,
+          price: pricing.finalUnitPrice,
+          finalUnitPrice: pricing.finalUnitPrice,
+          discountType: pricing.discountType,
+          discountValue: pricing.discountValue,
+          discountAmount: pricing.discountAmount,
+          unitDiscount: pricing.unitDiscount,
+          discount: pricing.discount,
           isManual: true,
           notes: item.notes || "",
-          lineTotal: Number(item.lineTotal || (item.price * item.quantity)),
+          lineTotal: pricing.lineTotal,
         });
       } else {
         // Catalog product
@@ -343,23 +459,28 @@ const updateBill = async (req, res) => {
           throw new Error(`Product catalog record not found for: ${item.name}`);
         }
 
+        const pricing = normalizeLinePricing(item, product);
+
         normalizedItems.push({
           product: product._id,
           name: item.name || product.name,
           sku: item.sku || product.sku,
           barcode: item.barcode || product.barcode || "",
           size: item.size || product.size || "Free Size",
-          quantity: item.quantity,
-          mrp: Number(item.mrp || product.mrp || item.originalPrice || item.price || 0),
+          quantity: pricing.quantity,
+          mrp: pricing.mrp,
           cost: Number(item.cost || product.purchasePrice || 0),
-          originalPrice: Number(item.originalPrice || item.mrp || product.mrp || item.price || 0),
-          price: Number(item.price),
-          discountType: item.discountType || product.discountType || "none",
-          discountValue: Number(item.discountValue ?? (product.discount || 0)),
-          discountAmount: Number(item.discountAmount || 0),
+          originalPrice: pricing.mrp,
+          price: pricing.finalUnitPrice,
+          finalUnitPrice: pricing.finalUnitPrice,
+          discountType: pricing.discountType,
+          discountValue: pricing.discountValue,
+          discountAmount: pricing.discountAmount,
+          unitDiscount: pricing.unitDiscount,
+          discount: pricing.discount,
           isManual: false,
           notes: item.notes || "",
-          lineTotal: Number(item.lineTotal || (item.price * item.quantity)),
+          lineTotal: pricing.lineTotal,
         });
       }
     }
@@ -455,23 +576,49 @@ const updateBill = async (req, res) => {
       changesMade
     };
 
-    const calculatedItemDiscount = normalizedItems.reduce(
-      (sum, it) => sum + (Number(it.discountAmount) || 0),
+    const grossMrpTotal = normalizedItems.reduce(
+      (sum, it) => sum + (Number(it.mrp || 0) * Number(it.quantity || 1)),
       0
     );
+
+    const calculatedItemDiscount = normalizedItems.reduce(
+      (sum, it) => sum + ((Number(it.discountAmount) || 0) * (Number(it.quantity) || 1)),
+      0
+    );
+
+    const subtotalAfterItemDiscount = Math.max(0, grossMrpTotal - calculatedItemDiscount);
+    const normalizedDiscountType = String(discountType || existingBill.discountType || "none").toLowerCase();
+    const billDiscountVal = Number(discountValue ?? existingBill.discountValue ?? 0);
+
+    let billDiscountAmt = Number(discountAmount ?? existingBill.discountAmount ?? 0);
+    if (billDiscountAmt === 0 && billDiscountVal > 0) {
+      if (normalizedDiscountType === "percent" || normalizedDiscountType === "percentage") {
+        billDiscountAmt = Math.round((subtotalAfterItemDiscount * Math.min(100, billDiscountVal)) / 100);
+      } else if (normalizedDiscountType === "flat" || normalizedDiscountType === "fixed") {
+        billDiscountAmt = Math.min(subtotalAfterItemDiscount, billDiscountVal);
+      }
+    }
+
+    const computedTotal = Math.max(0, grossMrpTotal - calculatedItemDiscount - billDiscountAmt);
+    const resolvedTotal = total !== undefined && Number(total) < grossMrpTotal && Number(total) > 0
+      ? Number(total)
+      : computedTotal;
+
+    const resolvedSubtotal = Number(subtotal ?? req.body.subtotalMrp ?? grossMrpTotal);
 
     // Save modifications to database
     existingBill.customerName = customerName;
     existingBill.customerMobile = customerMobile;
     existingBill.items = normalizedItems;
-    existingBill.subtotal = subtotal;
+    existingBill.mrpTotal = grossMrpTotal;
+    existingBill.subtotal = resolvedSubtotal;
     existingBill.gstRate = gstRate;
     existingBill.gstAmount = gstAmount;
-    existingBill.discountType = discountType;
-    existingBill.discountValue = discountValue;
-    existingBill.discountAmount = discountAmount;
+    existingBill.discountType = normalizedDiscountType;
+    existingBill.discountValue = billDiscountVal;
+    existingBill.discountAmount = billDiscountAmt;
     existingBill.totalItemDiscount = Number(req.body.totalItemDiscount ?? calculatedItemDiscount);
-    existingBill.total = total;
+    existingBill.total = resolvedTotal;
     existingBill.paymentMethod = (paymentMethod || existingBill.paymentMethod || "CASH").toUpperCase();
     existingBill.cashReceived = cashReceived;
     existingBill.cashChange = cashChange;
@@ -487,6 +634,7 @@ const updateBill = async (req, res) => {
 
     res.status(200).json(savedBill);
   } catch (error) {
+    console.error(`[Bill Update Failed] ID: ${req.params.id} - Reason: ${error.message}`);
     // Rollback stock updates on failure
     if (stockChanges.length) {
       for (const change of stockChanges) {

@@ -82,6 +82,7 @@ if ($LASTEXITCODE -eq 0) {
         $apkPath = "$ANDROID\app\build\outputs\apk\debug\app-debug.apk"
     }
     $apkSize = [math]::Round((Get-Item $apkPath).Length / 1MB, 2)
+    Copy-Item -Path $apkPath -Destination "$ROOT\Malaabis-Studio-v1.3.0.apk" -Force
     Copy-Item -Path $apkPath -Destination "$ROOT\Malaabis-Studio-Release.apk" -Force
     Copy-Item -Path $apkPath -Destination "$ROOT\Malaabis-Studio.apk" -Force
     Write-Host "`n======================================" -ForegroundColor Green

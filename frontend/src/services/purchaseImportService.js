@@ -1,4 +1,5 @@
-import { API_BASE_URL } from "./apiConfig";
+import { getApiBaseUrl } from "./apiConfig";
+import { authFetch, getAuthToken, notifyUnauthorized } from "./authService";
 
 export const purchaseImportService = {
   /**
@@ -34,7 +35,12 @@ export const purchaseImportService = {
     const executeUpload = () => {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open("POST", `${API_BASE_URL}/ai-import/analyze`);
+        xhr.open("POST", `${getApiBaseUrl()}/ai-import/analyze`);
+        xhr.withCredentials = true;
+        const token = getAuthToken();
+        if (token) {
+          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+        }
 
         // Track upload progress
         if (xhr.upload && onProgress) {
@@ -57,6 +63,9 @@ export const purchaseImportService = {
           if (xhr.status >= 200 && xhr.status < 300) {
             resolve(payload);
           } else {
+            if (xhr.status === 401) {
+              notifyUnauthorized();
+            }
             const errMsg = payload?.error || `Upload failed with status ${xhr.status}`;
             const err = new Error(errMsg);
             err.status = xhr.status;
@@ -143,7 +152,7 @@ export const purchaseImportService = {
    * @param {boolean} overrideDuplicate 
    */
   async commitPurchaseImport(payload, overrideDuplicate = false) {
-    const response = await fetch(`${API_BASE_URL}/ai-import/commit`, {
+    const response = await authFetch(`${getApiBaseUrl()}/ai-import/commit`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -173,7 +182,7 @@ export const purchaseImportService = {
    * @param {string} purchaseHistoryId 
    */
   async undoPurchaseImport(purchaseHistoryId) {
-    const response = await fetch(`${API_BASE_URL}/ai-import/undo`, {
+    const response = await authFetch(`${getApiBaseUrl()}/ai-import/undo`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -191,28 +200,28 @@ export const purchaseImportService = {
   },
 
   async fetchSuppliers() {
-    const response = await fetch(`${API_BASE_URL}/ai-import/suppliers`);
+    const response = await authFetch(`${getApiBaseUrl()}/ai-import/suppliers`);
     const result = await response.json().catch(() => null);
     if (!response.ok) throw new Error(result?.error || "Failed to load suppliers.");
     return result;
   },
 
   async fetchSupplierProfile(id) {
-    const response = await fetch(`${API_BASE_URL}/ai-import/suppliers/${id}`);
+    const response = await authFetch(`${getApiBaseUrl()}/ai-import/suppliers/${id}`);
     const result = await response.json().catch(() => null);
     if (!response.ok) throw new Error(result?.error || "Failed to load supplier profile.");
     return result;
   },
 
   async fetchBIAnalytics() {
-    const response = await fetch(`${API_BASE_URL}/ai-import/analytics`);
+    const response = await authFetch(`${getApiBaseUrl()}/ai-import/analytics`);
     const result = await response.json().catch(() => null);
     if (!response.ok) throw new Error(result?.error || "Failed to load analytics.");
     return result;
   },
 
   async searchBI(query) {
-    const response = await fetch(`${API_BASE_URL}/ai-import/search?q=${encodeURIComponent(query)}`);
+    const response = await authFetch(`${getApiBaseUrl()}/ai-import/search?q=${encodeURIComponent(query)}`);
     const result = await response.json().catch(() => null);
     if (!response.ok) throw new Error(result?.error || "Search failed.");
     return result;

@@ -644,9 +644,9 @@ com.malaabis.pos (set in capacitor.config.json, enforced in Xcode)
 3. Filesystem.writeFile() stores to Directory.Cache
 4. Share.share({ url }) -> iOS UIActivityViewController
 
-### GitHub Actions iOS Build (.github/workflows/build-ios.yml)
+### GitHub Actions iOS Build (.github/workflows/ios-build.yml)
 
-Triggered: manual dispatch OR push to main touching frontend/**
+Triggered: manual dispatch OR push to main
 
 Steps:
 1. Checkout + Node.js 22
@@ -655,8 +655,8 @@ Steps:
 4. npx cap sync ios
 5. xcodebuild -resolvePackageDependencies
 6. xcodebuild archive (CODE_SIGNING_ALLOWED=NO)
-7. Package IPA: mkdir Payload && cp App.app Payload/ && zip -r -y Malaabis.ipa Payload
-8. Upload Malaabis.ipa artifact (14-day retention)
+7. Package IPA: mkdir Payload && cp App.app Payload/ && zip -r -y Malaabis-Studio-unsigned.ipa Payload
+8. Upload Malaabis-Studio-iOS-Unsigned-IPA artifact (14-day retention)
 
 ### IPA Installation (Sideloadly — Free)
 

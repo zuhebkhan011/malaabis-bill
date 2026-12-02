@@ -1,9 +1,11 @@
 import { Capacitor } from "@capacitor/core";
 import { getApiBaseUrl } from "./apiConfig.js";
 import { compareSemVer, isMandatoryUpdate, isUpdateAvailable } from "../utils/semver.js";
+import { openExternalUrl } from "../utils/platformActions.js";
+import { authFetch } from "./authService.js";
 
 // Malaabis Studio currently installed client version
-export const CURRENT_APP_VERSION = "1.1.0";
+export const CURRENT_APP_VERSION = "1.3.0";
 
 const CACHE_KEY = "malaabis_last_update_check";
 const CACHE_INFO_KEY = "malaabis_cached_update_info";
@@ -80,7 +82,7 @@ export async function checkForAppUpdate(forceCheck = false) {
       try {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 6000); // 6s timeout
-        const response = await fetch(url, {
+        const response = await authFetch(url, {
           method: "GET",
           headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
           signal: controller.signal,
@@ -237,13 +239,13 @@ export async function executePlatformUpdate(downloadUrl, platform, options = {})
     if (platform === "web") {
       await applyWebUpdate(options);
     } else if (platform === "ios") {
-      // Official App Store / TestFlight link via system browser / scheme
+      // Official App Store / TestFlight / GitHub Releases link via @capacitor/browser
       const url = downloadUrl || "https://github.com/zuhebkhan011/malaabis-bill/releases/latest";
-      window.open(url, "_system");
+      await openExternalUrl(url);
     } else if (platform === "android") {
       // Android browser download or Google Play link
       const url = downloadUrl || `${getApiBaseUrl()}/download/apk`;
-      window.open(url, "_system");
+      await openExternalUrl(url);
     } else {
       // Default to web update
       await applyWebUpdate(options);

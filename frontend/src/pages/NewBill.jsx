@@ -10,8 +10,9 @@ import { formatINR } from "../utils/currency";
 import ProductImage from "../components/ProductImage";
 import ScannedProductModal from "../components/barcode/ScannedProductModal";
 import ItemDiscountModal from "../components/billing/ItemDiscountModal";
-import { calculateBillPricing, calculateItemPricing } from "../utils/pricing";
+import { calculateBillPricing, calculateItemPricing, formatWhatsAppInvoice } from "../utils/pricing";
 import { getProductByBarcode } from "../services/productApi";
+import { shareWhatsAppMessage } from "../utils/platformActions";
 
 const PAYMENT_METHODS = ["CASH", "UPI", "CARD"];
 
@@ -158,36 +159,72 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
         (item) => (item.cartItemId || `${item._id}-${item.size || "Free Size"}`) === cartItemId
       );
 
+      const rawDiscType = String(product.discountType || "none").toUpperCase();
+      const normDiscType = rawDiscType === "FLAT" || rawDiscType === "FIXED"
+        ? "FLAT"
+        : (rawDiscType === "PERCENT" || rawDiscType === "PERCENTAGE" ? "PERCENT" : "NONE");
+
+      const discountVal = product.discountValue !== undefined && product.discountValue !== null && product.discountValue !== ""
+        ? Number(product.discountValue)
+        : Number(product.discount || 0);
+
+      const mrp = Number(product.mrp ?? product.originalPrice ?? product.price ?? 0);
+      const originalPrice = mrp;
+      const cost = Number(product.cost ?? product.purchasePrice ?? 0);
+      const unitDiscount = Number(product.unitDiscount ?? product.discountAmount ?? 0);
+      const finalUnitPrice = Number(product.finalUnitPrice ?? (mrp - unitDiscount));
+
       if (existing) {
         if (existing.quantity + qtyToAdd > stock) {
           alert(`Cannot add more. Available stock is ${stock}!`);
           return currentCart;
         }
-        return currentCart.map((item) =>
-          (item.cartItemId || `${item._id}-${item.size || "Free Size"}`) === cartItemId
-            ? { ...item, quantity: item.quantity + qtyToAdd }
-            : item
-        );
+        return currentCart.map((item) => {
+          if ((item.cartItemId || `${item._id}-${item.size || "Free Size"}`) === cartItemId) {
+            const newQty = item.quantity + qtyToAdd;
+            const updatedMrp = product.mrp !== undefined ? mrp : item.mrp;
+            const updatedDiscType = product.discountType !== undefined ? normDiscType : item.discountType;
+            const updatedDiscVal = product.discountValue !== undefined ? discountVal : item.discountValue;
+            const updatedUnitDisc = product.unitDiscount !== undefined ? unitDiscount : item.unitDiscount;
+            const updatedFinalPrice = product.finalUnitPrice !== undefined ? finalUnitPrice : (item.finalUnitPrice || item.price);
+            return {
+              ...item,
+              quantity: newQty,
+              mrp: updatedMrp,
+              discountType: updatedDiscType,
+              discountValue: updatedDiscVal > 0 ? updatedDiscVal : "",
+              discountAmount: updatedUnitDisc,
+              unitDiscount: updatedUnitDisc,
+              price: updatedFinalPrice,
+              customPrice: updatedFinalPrice,
+              effectivePrice: updatedFinalPrice,
+              finalUnitPrice: updatedFinalPrice,
+              lineTotal: updatedFinalPrice * newQty,
+            };
+          }
+          return item;
+        });
       }
-
-      const mrp = Number(product.mrp || product.price || 0);
-      const originalPrice = Number(product.price || mrp);
-      const discountType = String(product.discountType || "none").toUpperCase();
-      const discountVal = Number(product.discount || 0);
 
       const newItem = {
         ...product,
         _id: prodId,
         cartItemId,
         size: dressSize,
-        mrp: mrp > 0 ? mrp : originalPrice,
-        cost: Number(product.purchasePrice || product.cost || 0),
+        mrp,
+        cost,
         originalPrice,
-        price: originalPrice,
-        customPrice: originalPrice,
+        price: finalUnitPrice,
+        customPrice: finalUnitPrice,
+        effectivePrice: finalUnitPrice,
+        finalUnitPrice,
         quantity: qtyToAdd,
-        discountType: discountType === "FLAT" || discountType === "PERCENT" ? discountType : "NONE",
+        discountType: normDiscType,
         discountValue: discountVal > 0 ? discountVal : "",
+        discountAmount: unitDiscount,
+        unitDiscount,
+        lineDiscount: unitDiscount * qtyToAdd,
+        lineTotal: Number(product.lineTotal ?? (finalUnitPrice * qtyToAdd)),
         sku: product.sku || "",
         barcode: product.barcode || "",
       };
@@ -398,26 +435,39 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
         clientId: editBill?.clientId || `client-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
         customerName: customerName || "Walk-in Customer",
         customerMobile: customerMobile || "N/A",
-        items: (pricedCartItems || []).map((item) => ({
-          product: item.isManual ? undefined : item._id,
-          name: item.name,
-          size: item.size || "Free Size",
-          mrp: item.mrp || item.originalPrice || item.price,
-          cost: item.cost || item.purchasePrice || 0,
-          originalPrice: item.originalPrice || item.price,
-          price: item.effectivePrice,
-          customPrice: item.effectivePrice,
-          priceReason: item.priceReason || "",
-          sku: item.sku || "",
-          barcode: item.barcode || "",
-          quantity: item.quantity,
-          discountType: (item.discountType || "none").toLowerCase(),
-          discountValue: Number(item.discountValue) || 0,
-          discountAmount: item.lineDiscount,
-          lineTotal: item.lineTotal,
-          isManual: !!item.isManual,
-          notes: item.notes || ""
-        })),
+        items: (pricedCartItems || []).map((item) => {
+          const itemMrp = Number(item.mrp || item.originalPrice || item.price || 0);
+          const finalUnitPrice = Number(item.finalUnitPrice ?? item.effectivePrice ?? item.price ?? itemMrp);
+          const qty = Math.max(1, Number(item.quantity) || 1);
+          const unitDiscount = Number(item.unitDiscount ?? Math.max(0, itemMrp - finalUnitPrice));
+          const lineTotal = Number(item.lineTotal ?? (finalUnitPrice * qty));
+          const lineDiscount = Number(item.lineDiscount ?? item.totalDiscount ?? (unitDiscount * qty));
+
+          return {
+            product: item.isManual ? undefined : item._id,
+            name: item.name,
+            size: item.size || "Free Size",
+            mrp: itemMrp,
+            cost: item.cost || item.purchasePrice || 0,
+            originalPrice: itemMrp,
+            price: finalUnitPrice,
+            finalUnitPrice: finalUnitPrice,
+            customPrice: finalUnitPrice,
+            priceReason: item.priceReason || "",
+            sku: item.sku || "",
+            barcode: item.barcode || "",
+            quantity: qty,
+            discountType: (item.discountType || (unitDiscount > 0 ? "flat" : "none")).toLowerCase(),
+            discountValue: Number(item.discountValue) || (unitDiscount > 0 ? unitDiscount : 0),
+            discountAmount: unitDiscount,
+            unitDiscount: unitDiscount,
+            lineDiscount: lineDiscount,
+            lineTotal: lineTotal,
+            isManual: !!item.isManual,
+            notes: item.notes || ""
+          };
+        }),
+        mrpTotal: grossSubtotal,
         subtotal: grossSubtotal,
         totalItemDiscount,
         gstRate: 0,
@@ -530,7 +580,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
             onCheckout?.(savedBill);
           } catch (onlineError) {
             console.warn("Online checkout failed, saving invoice offline locally:", onlineError);
-            const queued = await offline.queueBill(billPayload);
+            const queued = await offline.queueBill(billPayload, onlineError.message);
             savedBill = {
               ...billPayload,
               _id: queued.id,
@@ -594,40 +644,11 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
   const shareInvoiceOnWhatsApp = () => {
     if (!savedInvoice) return;
 
-    const digitsOnly = String(
-      savedInvoice.customerMobile || customerMobile || ""
-    ).replace(/\D/g, "");
-    const normalizedWhatsAppNumber =
-      digitsOnly.startsWith("91") && digitsOnly.length === 12
-        ? digitsOnly
-        : digitsOnly.startsWith("0") && digitsOnly.length === 11
-        ? `91${digitsOnly.slice(1)}`
-        : digitsOnly;
-
-    const itemLines = (savedInvoice.items || [])
-      .map((item) => `- ${item.quantity} x ${item.name}`)
-      .join("\n");
-
-    const message = [
-      `🛍️ Malaabis Studio Invoice #${savedInvoice.invoiceNumber || "N/A"}`,
-      `👤 Customer: ${savedInvoice.customerName || "Walk-in Customer"}`,
-      `\nItems:\n${itemLines}`,
-      `\nSubtotal: ${formatINR(savedInvoice.subtotal)}`,
-      Number(savedInvoice.discountAmount || 0) > 0
-        ? `Discount: - ${formatINR(savedInvoice.discountAmount)}`
-        : null,
-      `💰 Grand Total: ${formatINR(savedInvoice.total)}`,
-      `Payment: ${savedInvoice.paymentMethod || "CASH"}`,
-      `\nThank you for shopping with Malaabis Studio! 🌟`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    const waUrl = normalizedWhatsAppNumber
-      ? `https://wa.me/${normalizedWhatsAppNumber}?text=${encodeURIComponent(message)}`
-      : `https://wa.me/?text=${encodeURIComponent(message)}`;
-
-    window.open(waUrl, "_blank", "noopener,noreferrer");
+    const message = formatWhatsAppInvoice(savedInvoice);
+    shareWhatsAppMessage({
+      mobile: savedInvoice.customerMobile || customerMobile || "",
+      text: message,
+    });
   };
 
   const printInvoice = async () => {
@@ -856,11 +877,11 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                       </div>
 
                       {/* Item Discount & Size Controls */}
-                      <div className="flex items-center gap-2 mt-2 pt-1.5 border-t border-[#4d4635]/10">
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2 pt-1.5 border-t border-[#4d4635]/10 min-w-0">
                         <button
                           type="button"
                           onClick={() => openItemDiscount(item)}
-                          className="px-2 py-0.5 rounded bg-surface border border-[#4d4635]/30 text-secondary hover:text-primary hover:border-primary/40 text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                          className="px-2 py-0.5 rounded bg-surface border border-[#4d4635]/30 text-secondary hover:text-primary hover:border-primary/40 text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                         >
                           <span className="material-symbols-outlined text-xs">tune</span>
                           Size & Discount
@@ -872,7 +893,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                             const newType = e.target.value;
                             setCart(cart.map(c => (c.cartItemId || `${c._id}-${c.size || "Free Size"}`) === itemKey ? { ...c, discountType: newType, discountValue: "" } : c));
                           }}
-                          className="bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-primary font-semibold"
+                          className="bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-primary font-semibold shrink-0"
                         >
                           <option value="NONE">No Disc</option>
                           <option value="FLAT">Flat ₹</option>
@@ -888,11 +909,11 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                               const newVal = e.target.value;
                               setCart(cart.map(c => (c.cartItemId || `${c._id}-${c.size || "Free Size"}`) === itemKey ? { ...c, discountValue: newVal } : c));
                             }}
-                            className="w-14 bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded px-1 py-0.5 text-[10px] focus:outline-none focus:border-primary text-center font-semibold"
+                            className="w-14 bg-[#1c1c1c] text-on-surface border border-[#4d4635]/35 rounded px-1 py-0.5 text-[10px] focus:outline-none focus:border-primary text-center font-semibold shrink-0"
                           />
                         )}
                         {hasDiscount && (
-                          <span className="text-[10px] text-emerald-400 font-bold">
+                          <span className="text-[10px] text-emerald-400 font-bold whitespace-nowrap">
                             (-{formatINR(item.lineDiscount)})
                           </span>
                         )}
@@ -1111,12 +1132,18 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
             {/* Totals breakdown */}
             <div className="space-y-2 mb-4">
               <div className="flex justify-between items-center text-secondary text-xs">
-                <span>Subtotal</span>
-                <span>{formatINR(subtotal)}</span>
+                <span>MRP Total</span>
+                <span>{formatINR(grossSubtotal)}</span>
               </div>
+              {totalItemDiscount > 0 && (
+                <div className="flex justify-between items-center text-emerald-400 text-xs font-semibold">
+                  <span>Item Discount</span>
+                  <span>− {formatINR(totalItemDiscount)}</span>
+                </div>
+              )}
               {discountAmount > 0 && (
-                <div className="flex justify-between items-center text-primary text-xs">
-                  <span>Discount</span>
+                <div className="flex justify-between items-center text-primary text-xs font-semibold">
+                  <span>Bill Discount</span>
                   <span>− {formatINR(discountAmount)}</span>
                 </div>
               )}
@@ -1407,7 +1434,7 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
           setDiscountModalItem(null);
         }}
         item={discountModalItem}
-        onSave={({ discountType, discountValue, size }) => {
+        onSave={({ discountType, discountValue, size, unitDiscount, totalDiscount, finalUnitPrice, lineTotal }) => {
           const targetKey = discountModalItem.cartItemId || `${discountModalItem._id}-${discountModalItem.size || "Free Size"}`;
           setCart(
             cart.map((c) =>
@@ -1418,6 +1445,13 @@ export default function NewBill({ products = [], invoices = [], onCheckout, edit
                     cartItemId: `${c._id}-${size || c.size || "Free Size"}`,
                     discountType,
                     discountValue,
+                    discountAmount: unitDiscount !== undefined ? unitDiscount : (c.discountAmount || 0),
+                    unitDiscount: unitDiscount !== undefined ? unitDiscount : (c.unitDiscount || 0),
+                    price: finalUnitPrice !== undefined ? finalUnitPrice : c.price,
+                    customPrice: finalUnitPrice !== undefined ? finalUnitPrice : c.customPrice,
+                    effectivePrice: finalUnitPrice !== undefined ? finalUnitPrice : c.effectivePrice,
+                    finalUnitPrice: finalUnitPrice !== undefined ? finalUnitPrice : c.finalUnitPrice,
+                    lineTotal: lineTotal !== undefined ? lineTotal : c.lineTotal,
                   }
                 : c
             )

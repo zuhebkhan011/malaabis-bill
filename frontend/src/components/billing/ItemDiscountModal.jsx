@@ -18,7 +18,7 @@ export default function ItemDiscountModal({
   useEffect(() => {
     if (item) {
       setSize(item.size || "Free Size");
-      setDiscountType(item.discountType || (item.discountValue ? "flat" : "none"));
+      setDiscountType(String(item.discountType || (item.discountValue ? "flat" : "none")).toLowerCase());
       setDiscountValue(item.discountValue !== undefined && item.discountValue !== null && item.discountValue !== 0 ? String(item.discountValue) : "");
       setNotes(item.notes || "");
     }
@@ -42,9 +42,13 @@ export default function ItemDiscountModal({
       size,
       discountType,
       discountValue: Number(discountValue) || 0,
-      discountAmount: previewPricing.unitDiscount,
+      discountAmount: previewPricing.totalDiscount,
+      unitDiscount: previewPricing.unitDiscount,
       price: previewPricing.finalUnitPrice,
       customPrice: previewPricing.finalUnitPrice,
+      effectivePrice: previewPricing.finalUnitPrice,
+      finalUnitPrice: previewPricing.finalUnitPrice,
+      lineTotal: previewPricing.lineTotal,
       notes,
     });
     onClose();

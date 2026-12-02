@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef } from "react";
 import { formatINR } from "../../utils/currency";
 import { purchaseImportService } from "../../services/purchaseImportService";
 import InvoicePreviewModal from "../invoice/InvoicePreviewModal";
+import { formatWhatsAppInvoice } from "../../utils/pricing";
+import { shareWhatsAppMessage } from "../../utils/platformActions";
+import { InvoicePDFService } from "../../services/InvoicePDFService";
 
 export default function GlobalSearchModal({
   isOpen,
@@ -422,11 +425,18 @@ export default function GlobalSearchModal({
           invoice={previewInvoice}
           onClose={() => setPreviewInvoice(null)}
           onShareWhatsApp={() => {
-            const digits = String(previewInvoice.customerMobile || "").replace(/\D/g, "");
-            const waUrl = digits ? `https://wa.me/${digits}` : "https://wa.me";
-            window.open(waUrl, "_blank");
+            shareWhatsAppMessage({
+              mobile: previewInvoice.customerMobile || "",
+              text: formatWhatsAppInvoice(previewInvoice),
+            });
           }}
-          onPrint={() => window.print()}
+          onPrint={async (paperSize = "a5") => {
+            try {
+              await InvoicePDFService.printInvoice(previewInvoice, paperSize);
+            } catch (_) {
+              window.print();
+            }
+          }}
         />
       )}
     </>
